@@ -922,6 +922,23 @@ export function Terminal({
     };
     sendToSessionRef.current = writeToSession;
 
+    // (#196) 세션 크기 바꿈은 하나씩, 늘 가장 최근 크기로 보낸다. pty_resize·ssh_resize는 비동기 명령이라
+    // 기다리지 않고 연달아 보내면 백엔드에서 순서가 바뀔 수 있다 — 그러면 마지막에 적용된 크기가 앞선 작은
+    // 크기가 되어, xterm은 넓은데 원격 tmux는 80x24 같은 크기로 화면 일부에만 그렸다. 앞 요청이 끝난 뒤
+    // 다음을 보내고, 그 사이 쌓인 크기는 마지막 것 하나로 합친다. 끝난 세션의 거부는 예상된 일이다(#195).
+    let resizeChain: Promise<void> = Promise.resolve();
+    let resizeWanted: { sid: string; cols: number; rows: number } | null = null;
+    const queueResize = (sid: string, cols: number, rows: number): Promise<void> => {
+      resizeWanted = { sid, cols, rows };
+      resizeChain = resizeChain.then(async () => {
+        const r = resizeWanted;
+        if (!r) return; // 더 최근 크기를 이미 보냈다
+        resizeWanted = null;
+        await invoke(cmds.resizeCmd, { sessionId: r.sid, cols: r.cols, rows: r.rows }).catch(() => {});
+      });
+      return resizeChain;
+    };
+
     // (#193) 다시 붙은 세션에서 지금 돌고 있는 프로그램이 화면 전체를 다시 그리게 한다. 재생한 옛 출력은
     // 마지막 512KiB뿐이라, 바뀐 칸만 고쳐 그리는 프로그램(Claude Code 등)은 입력 상자 같은 부분이 빠진
     // 화면이 되고 에이전트 판정도 못 한다. 높이를 한 줄 줄였다 되돌리면 크기 바뀜 신호(SIGWINCH)를 받아
@@ -930,14 +947,12 @@ export function Terminal({
     const nudgeRedraw = (sid: string) => {
       const el = containerRef.current;
       if (!el || el.clientWidth < 8 || el.clientHeight < 8 || term.rows < 2) return;
-      void invoke(cmds.resizeCmd, { sessionId: sid, cols: term.cols, rows: term.rows - 1 })
-        .catch(() => {})
-        .finally(() => {
-          setTimeout(() => {
-            if (disposed || sessionId !== sid) return;
-            void invoke(cmds.resizeCmd, { sessionId: sid, cols: term.cols, rows: term.rows }).catch(() => {});
-          }, 150);
-        });
+      void queueResize(sid, term.cols, term.rows - 1).then(() => {
+        setTimeout(() => {
+          if (disposed || sessionId !== sid) return;
+          void queueResize(sid, term.cols, term.rows);
+        }, 150);
+      });
     };
 
     // 한글/CJK IME 미러 상태 (자세한 설명은 아래 input 핸들러 참고).
@@ -1655,8 +1670,7 @@ export function Terminal({
 
     const onResizeDisposable = term.onResize(({ cols, rows }) => {
       if (!sessionId) return;
-      // 셸·SSH 채널이 막 끝난 세션이면 "session not found"·"channel: …"로 거부된다 — 예상된 일 (#195).
-      void invoke(cmds.resizeCmd, { sessionId, cols, rows }).catch(() => {});
+      void queueResize(sessionId, cols, rows); // (#196) 순서대로
     });
 
     // 셸/tmux가 설정한 터미널 제목(OSC 0/2)을 App에 알려 탭 라벨에 반영한다 (#89).
@@ -1686,6 +1700,13 @@ export function Terminal({
     };
     // RO 콜백 안에서 fit()이 동기로 크기를 바꾸면 "ResizeObserver loop" 경고가 나고,
     // 일부 환경에선 이후 알림이 끊겨 재fit이 멈춘다(창을 키워도 안 늘어남). RAF로 미뤄 방지.
+    // (#196) 탭이 다시 보이거나(App이 fit을 부름) 창이 다시 앞에 오면 지금 크기를 한 번 보낸다. 그 사이
+    // 크기 바꿈이 사라졌거나 어긋났어도 바로잡힌다. 같은 크기면 프로그램에 신호가 가지 않는다(커널이 무시).
+    const syncSize = () => {
+      const el = containerRef.current;
+      if (!sessionId || !el || el.clientWidth < 8 || el.clientHeight < 8) return;
+      void queueResize(sessionId, term.cols, term.rows);
+    };
     let roRaf = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(roRaf);
@@ -1697,6 +1718,7 @@ export function Terminal({
     // 마운트 직후 레이아웃이 정착된 뒤 몇 번 더 fit해 초기 크기를 바로잡는다.
     const onWinResize = () => safeFit();
     window.addEventListener("resize", onWinResize);
+    window.addEventListener("focus", syncSize); // (#196)
     const raf = requestAnimationFrame(safeFit);
     const fitT1 = setTimeout(safeFit, 80);
     const fitT2 = setTimeout(safeFit, 300);
@@ -1785,7 +1807,10 @@ export function Terminal({
         },
         paste: (text) => term.paste(text),
         bracketedPaste: () => term.modes.bracketedPasteMode,
-        fit: safeFit,
+        fit: () => {
+          safeFit();
+          syncSize(); // (#196)
+        },
         focus: () => term.focus(),
         serialize: () => {
           try {
@@ -1829,11 +1854,7 @@ export function Terminal({
         // 한글 입력 중 조기 줄바꿈). 스폰 직후 현재 크기를 한 번 동기화한다.
         // onSession보다 먼저 — App이 onSession에서 tmux attach를 보내므로(#90 복원),
         // attach가 최종 크기에서 일어나야 TUI가 옛 폭으로 그려지지 않는다.
-        void invoke(cmds.resizeCmd, {
-          sessionId,
-          cols: term.cols,
-          rows: term.rows,
-        }).catch(() => {});
+        void queueResize(sessionId, term.cols, term.rows); // (#196) 순서대로
         onSession?.(sessionId);
         // (#153) 데몬이 힌트로 준 세션을 그대로 돌려줬다 = 새로 스폰한 게 아니라 **살아있던
         // 세션에 재attach**된 것. 화면은 비워둔 상태이므로 데몬이 보관한 스크롤백을 재생한다.
@@ -1951,11 +1972,7 @@ export function Terminal({
             const el = containerRef.current;
             if (!el || el.clientWidth < 8 || el.clientHeight < 8) return;
             safeFit();
-            void invoke(cmds.resizeCmd, {
-              sessionId: attachSessionId,
-              cols: term.cols,
-              rows: term.rows,
-            }).catch(() => {}); // 끝난 세션 (#195)
+            void queueResize(attachSessionId, term.cols, term.rows); // (#196) 순서대로
             // 재생/스냅샷이 모두 없을 때만 Ctrl-L로 셸이 프롬프트를 다시 그리게 한다.
             if (!replayed && !attachScreen) writeToSession("\x0c");
             // 옛 출력을 재생했으면 프로그램이 화면을 다시 그리게 한다 (#193).
@@ -1981,6 +1998,7 @@ export function Terminal({
       onBufChange.dispose();
       onBellDisposable.dispose(); // (#189)
       window.removeEventListener("resize", onWinResize);
+      window.removeEventListener("focus", syncSize); // (#196)
       cancelAnimationFrame(raf);
       cancelAnimationFrame(roRaf);
       clearTimeout(fitT1);

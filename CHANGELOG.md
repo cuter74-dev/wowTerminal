@@ -7,6 +7,9 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+### Fixed
+- **tmux and other full-screen programs no longer draw in only part of the terminal.** Size changes sent in quick succession (when the app starts, reconnects, or the window changes size) could reach the session in the wrong order, leaving the server with an old, smaller size, so tmux drew at 80x24 while the rest showed old text. Sizes are now sent one at a time and always end at the current size, and a terminal re-sends its size when its tab is shown again or the window comes back to the front. (#196)
+
 ## [0.22.3] — 2026-11-20
 
 ### Fixed
