@@ -781,6 +781,12 @@ mod tests {
             eprintln!("tmux not installed — skipped");
             return;
         }
+        // tmux 안에서 테스트를 돌리면 $TMUX가 사용자의 실제 서버를 가리킨다. tmux는 TMUX_TMPDIR보다
+        // $TMUX의 소켓을 먼저 써서, 아래 kill-server가 **사용자의 tmux 서버를 꺼 버렸다**(2026-11-30,
+        // 그 안의 세션이 모두 죽음). 이 테스트는 반드시 자기 임시 서버만 건드려야 한다 — $TMUX를 지우고
+        // kill-server에는 소켓을 -S로 직접 준다.
+        std::env::remove_var("TMUX");
+        std::env::remove_var("TMUX_PANE");
         let sock = tempfile::tempdir().unwrap();
         std::env::set_var("TMUX_TMPDIR", sock.path());
         let (sink, _rx) = collect_sink();
@@ -819,8 +825,14 @@ mod tests {
                 break;
             }
         }
+        // 기본 소켓 이름은 default — TMUX_TMPDIR/tmux-<uid>/default. -S로 그 소켓만 지정한다.
+        let uid = unsafe { libc::getuid() };
+        let own = sock.path().join(format!("tmux-{uid}")).join("default");
         let _ = std::process::Command::new(tmux)
-            .args(["kill-server"])
+            .arg("-S")
+            .arg(&own)
+            .arg("kill-server")
+            .env_remove("TMUX")
             .env("TMUX_TMPDIR", sock.path())
             .status();
         mgr.kill(&id).unwrap();
