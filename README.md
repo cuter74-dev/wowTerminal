@@ -25,7 +25,7 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
 
 <img src="docs/media/demo-ai-fix.gif" alt="wowTerminal AI assistant fixing a permission error: it reads the error, suggests a command card, and sends it to the terminal, where it waits for Enter" width="820" />
 
-[✨ Features](#features) • [🚀 Getting started](#getting-started) • [⌨️ Shortcuts](docs/guide/shortcuts.md) • [🔐 SSH](docs/guide/ssh.md) • [📁 SFTP](docs/guide/sftp.md) • [🤖 AI](docs/guide/ai.md)
+[✨ Features](#features) • [📦 Install](#install) • [🚀 Getting started](#getting-started) • [⌨️ Shortcuts](docs/guide/shortcuts.md) • [🔐 SSH](docs/guide/ssh.md) • [📁 SFTP](docs/guide/sftp.md) • [🤖 AI](docs/guide/ai.md)
 
 <sub>Love this project? A ⭐ on the repo keeps it going.</sub>
 
@@ -85,7 +85,27 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
 - **SSH/SFTP**: [russh](https://crates.io/crates/russh) + [russh-sftp](https://crates.io/crates/russh-sftp)
 - **Secrets**: OS keychain via [keyring](https://crates.io/crates/keyring)
 
+## Install
+
+**macOS — Homebrew**
+
+```bash
+brew tap cuter74-dev/tap
+brew trust cuter74-dev/tap      # Homebrew 7+ asks you to trust a third-party tap once
+brew install --cask wowterminal
+```
+
+**Download** the installer for your platform from the [latest release](https://github.com/cuter74-dev/wowTerminal/releases/latest):
+
+- macOS (Apple Silicon / Intel): `.dmg` — signed with a Developer ID and notarized.
+- Windows: `-setup.exe` or `.msi` — not code-signed yet, so SmartScreen may warn (More info → Run anyway).
+- Linux: `.deb`, `.rpm` or `.AppImage`.
+
+The desktop app updates itself. Mobile: [Google Play](https://play.google.com/store/apps/details?id=com.oopnwow.wowterminal) · [App Store](https://apps.apple.com/app/id6783178766).
+
 ## Getting started
+
+Build from source:
 
 > **Prerequisites**: Rust (stable), Node.js 20+, and platform build dependencies.
 > On Linux you also need `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, and related packages.

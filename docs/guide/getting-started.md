@@ -2,7 +2,23 @@
 
 ## Install & run
 
-**Prerequisites**
+**Install a release — macOS (Homebrew)**
+
+```bash
+brew tap cuter74-dev/tap
+brew trust cuter74-dev/tap      # Homebrew 7+ asks you to trust a third-party tap once
+brew install --cask wowterminal
+```
+
+**Download** the installer for your platform from the [latest release](https://github.com/cuter74-dev/wowTerminal/releases/latest):
+
+- macOS (Apple Silicon / Intel): `.dmg` — signed with a Developer ID and notarized.
+- Windows: `-setup.exe` or `.msi` — not code-signed yet, so SmartScreen may warn (More info → Run anyway).
+- Linux: `.deb`, `.rpm` or `.AppImage`.
+
+The desktop app updates itself. Mobile: [Google Play](https://play.google.com/store/apps/details?id=com.oopnwow.wowterminal) · [App Store](https://apps.apple.com/app/id6783178766).
+
+**Build from source — prerequisites**
 
 - [Rust](https://rustup.rs/) (stable toolchain)
 - [Node.js](https://nodejs.org/) 20 or newer

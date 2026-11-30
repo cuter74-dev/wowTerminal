@@ -7,6 +7,9 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+### Added
+- **Install with Homebrew on macOS.** `brew tap cuter74-dev/tap`, `brew trust cuter74-dev/tap` (Homebrew 7+ asks once), then `brew install --cask wowterminal`. The README and the getting-started guide now have an Install section with every download option. (#197)
+
 ### Fixed
 - **tmux and other full-screen programs no longer draw in only part of the terminal.** Size changes sent in quick succession (when the app starts, reconnects, or the window changes size) could reach the session in the wrong order, leaving the server with an old, smaller size, so tmux drew at 80x24 while the rest showed old text. Sizes are now sent one at a time and always end at the current size, and a terminal re-sends its size when its tab is shown again or the window comes back to the front. (#196)
 
