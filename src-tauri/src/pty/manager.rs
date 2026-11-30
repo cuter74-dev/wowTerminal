@@ -184,7 +184,9 @@ impl PtyManager {
             .map_err(|e| PtyError::Backend(e.to_string()))?;
 
         let prog = program.map(|s| s.to_string()).unwrap_or_else(default_shell);
-        let mut cmd = CommandBuilder::new(&prog);
+        // 실행할 명령을 먼저 모은다(#198) — Flatpak 안이면 이걸 `flatpak-spawn --host`로 감싸야
+        // 해서, CommandBuilder에 바로 넣지 않고 인자·환경·폴더를 따로 들고 있는다.
+        let mut spec = SpawnSpec::default();
         // 터미널 에뮬레이터는 TERM을 직접 설정해야 한다. portable-pty는 부모 환경만 상속하고
         // TERM을 넣지 않는데(get_base_env), macOS에서 Finder/Dock로 앱을 띄우면 부모 GUI
         // 프로세스에 TERM이 없어 셸이 TERM 없이 시작된다. TERM이 없으면 zsh ZLE가 커서 왼쪽
@@ -192,12 +194,12 @@ impl PtyManager {
         // 처리한다 → "백스페이스가 스페이스처럼 동작" + 한글 미러의 `\x7f` 되감기도 공백이 돼
         // 자모가 쌓인다(#83/#88/#100/제보 다수의 근본 원인). 실측: TERM이 없으면 zsh가 백스페이스에
         // "  "만 출력, 어떤 유효 TERM이든 `\b`(지우기)를 출력. xterm.js는 xterm 계열을 에뮬레이트.
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
+        spec.env("TERM", "xterm-256color");
+        spec.env("COLORTERM", "truecolor");
         // (#189) Finder로 띄운 앱엔 LANG이 없다 — 그러면 셸 안의 tmux가 UTF-8을 못 써 글자를 `_`로
         // 바꾼다. macOS 터미널 앱처럼 비어 있을 때만 시스템 언어로 채운다.
         if std::env::var("LANG").map(|v| v.is_empty()).unwrap_or(true) {
-            cmd.env("LANG", crate::locale::local_lang());
+            spec.env("LANG", crate::locale::local_lang());
         }
         // zsh는 개행 없이 끝난 줄에 부분 줄 표시(%/PROMPT_SP)를 붙인다. 로그인 메시지가 없는
         // PTY 첫 프롬프트에서 거슬리게 나오므로 promptsp 옵션을 꺼서 시작한다.
@@ -209,14 +211,14 @@ impl PtyManager {
             // 로그인 셸로 띄운다(-l): macOS Terminal.app처럼 /etc/zprofile(path_helper)와
             // 사용자 ~/.zprofile을 읽어 Homebrew/pyenv 등 PATH가 제대로 잡히게 한다.
             // (비로그인이면 .zprofile이 안 읽혀 "command not found"가 쏟아진다.)
-            cmd.arg("-l");
-            cmd.arg("+o");
-            cmd.arg("promptsp");
-            setup_zsh_integration(&mut cmd);
+            spec.arg("-l");
+            spec.arg("+o");
+            spec.arg("promptsp");
+            setup_zsh_integration(&mut spec);
         } else if shell_name.as_deref() == Some("bash") {
             // bash는 로그인(-l)이면 --rcfile을 무시하므로(OSC133 주입 불가) 비로그인으로 두고,
             // rcfile 안에서 로그인 프로필(/etc/profile·~/.bash_profile 등)을 직접 source해 PATH를 잡는다.
-            setup_bash_integration(&mut cmd);
+            setup_bash_integration(&mut spec);
         }
 
         // 세션 복원(#90)/기본 시작 폴더(#91): 지정 디렉터리에서 시작. `~`는 홈으로 확장,
@@ -231,9 +233,10 @@ impl PtyManager {
                 dir.to_string()
             };
             if std::path::Path::new(&expanded).is_dir() {
-                cmd.cwd(&expanded);
+                spec.cwd = Some(expanded);
             }
         }
+        let cmd = spec.into_command(&prog, crate::flatpak::is_flatpak());
 
         let child = pair
             .slave
@@ -377,14 +380,63 @@ impl PtyManager {
 
 #[cfg(target_family = "unix")]
 fn default_shell() -> String {
+    // Flatpak 안의 $SHELL은 샌드박스에 없는 경로일 수 있다 — 호스트 계정의 로그인 셸을 쓴다(#198).
+    if crate::flatpak::is_flatpak() {
+        return crate::flatpak::host_login_shell();
+    }
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())
+}
+
+/// PTY에서 띄울 명령(#198). 인자·추가 환경·시작 폴더를 모아 두었다가 [`SpawnSpec::into_command`]로
+/// 만든다 — Flatpak 안이면 `flatpak-spawn --host`로 감싸 호스트에서 실행한다.
+#[derive(Default, Debug)]
+struct SpawnSpec {
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+    cwd: Option<String>,
+}
+
+impl SpawnSpec {
+    fn arg(&mut self, a: &str) {
+        self.args.push(a.to_string());
+    }
+
+    fn env(&mut self, k: &str, v: &str) {
+        self.envs.push((k.to_string(), v.to_string()));
+    }
+
+    fn into_command(self, prog: &str, flatpak: bool) -> CommandBuilder {
+        if flatpak {
+            let mut cmd = CommandBuilder::new("flatpak-spawn");
+            for a in crate::flatpak::host_argv(prog, &self.args, &self.envs, self.cwd.as_deref()) {
+                cmd.arg(a);
+            }
+            // 감싸는 flatpak-spawn 자체에도 TERM 등을 준다(호스트 쪽 값은 --env로 간다).
+            for (k, v) in &self.envs {
+                cmd.env(k, v);
+            }
+            return cmd;
+        }
+        let mut cmd = CommandBuilder::new(prog);
+        for a in &self.args {
+            cmd.arg(a);
+        }
+        for (k, v) in &self.envs {
+            cmd.env(k, v);
+        }
+        if let Some(d) = &self.cwd {
+            cmd.cwd(d);
+        }
+        cmd
+    }
 }
 
 /// 로컬 zsh에 OSC 133(셸 시맨틱) 통합을 주입한다 — 에코 없이 ZDOTDIR 오버라이드로.
 /// 사용자의 zsh 설정을 다시 source한 뒤 precmd/preexec 훅으로 명령 시작(C)·종료코드(D)를 emit.
 /// 프론트는 이를 받아 명령별 종료코드·실행시간 배지를 표시한다.
-fn setup_zsh_integration(cmd: &mut CommandBuilder) {
-    let dir = std::env::temp_dir().join("wowterminal-zdotdir");
+fn setup_zsh_integration(cmd: &mut SpawnSpec) {
+    // Flatpak 안이면 셸이 호스트에서 돈다 — 호스트에서도 보이는 폴더에 둔다(#198).
+    let dir = crate::flatpak::shared_tmp_dir().join("wowterminal-zdotdir");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -415,8 +467,8 @@ fn setup_zsh_integration(cmd: &mut CommandBuilder) {
     );
     let _ = std::fs::write(dir.join(".zshrc"), zshrc);
 
-    cmd.env("WT_ORIG_ZDOTDIR", orig);
-    cmd.env("ZDOTDIR", dir.to_string_lossy().to_string());
+    cmd.env("WT_ORIG_ZDOTDIR", &orig);
+    cmd.env("ZDOTDIR", &dir.to_string_lossy());
 }
 
 /// 로컬 bash에 주입하는 rcfile — 사용자 ~/.bashrc를 source한 뒤 OSC 133 훅 추가.
@@ -449,8 +501,8 @@ const BASH_RC: &str = concat!(
 );
 
 /// 로컬 bash에 OSC 133 통합을 주입한다 — [`BASH_RC`]를 `--rcfile`로 넘긴다.
-fn setup_bash_integration(cmd: &mut CommandBuilder) {
-    let dir = std::env::temp_dir().join("wowterminal-bash");
+fn setup_bash_integration(cmd: &mut SpawnSpec) {
+    let dir = crate::flatpak::shared_tmp_dir().join("wowterminal-bash");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -459,7 +511,7 @@ fn setup_bash_integration(cmd: &mut CommandBuilder) {
         return;
     }
     cmd.arg("--rcfile");
-    cmd.arg(rc.to_string_lossy().to_string());
+    cmd.arg(&rc.to_string_lossy());
 }
 
 #[cfg(target_family = "windows")]
@@ -473,6 +525,57 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// (#198) Flatpak이 아니면 명령을 그대로, Flatpak이면 flatpak-spawn --host로 감싸고
+    /// 환경·시작 폴더를 --env/--directory로 넘긴다.
+    #[test]
+    fn spawn_spec_plain_and_flatpak() {
+        let mk = || {
+            let mut s = SpawnSpec::default();
+            s.arg("-l");
+            s.env("TERM", "xterm-256color");
+            s.cwd = Some("/home/u/proj".into());
+            s
+        };
+        let plain = mk().into_command("/bin/zsh", false);
+        let argv: Vec<String> = plain
+            .get_argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(argv, ["/bin/zsh", "-l"]);
+        assert_eq!(
+            plain
+                .get_env("TERM")
+                .map(|v| v.to_string_lossy().into_owned()),
+            Some("xterm-256color".into())
+        );
+        assert_eq!(
+            plain.get_cwd().map(|v| v.to_string_lossy().into_owned()),
+            Some("/home/u/proj".into())
+        );
+
+        let fp = mk().into_command("/bin/zsh", true);
+        let argv: Vec<String> = fp
+            .get_argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            [
+                "flatpak-spawn",
+                "--host",
+                "--watch-bus",
+                "--env=TERM=xterm-256color",
+                "--directory=/home/u/proj",
+                "/bin/zsh",
+                "-l",
+            ]
+        );
+        // 폴더는 호스트 쪽 --directory로만 — 샌드박스의 flatpak-spawn은 그 폴더가 안 보일 수 있다.
+        assert!(fp.get_cwd().is_none());
+    }
 
     fn collect_sink() -> (DataSink, mpsc::Receiver<(SessionId, Vec<u8>)>) {
         let (tx, rx) = mpsc::channel();

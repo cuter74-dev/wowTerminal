@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod daemon;
+pub mod flatpak;
 pub mod locale;
 pub mod pty;
 pub mod secrets;
@@ -341,6 +342,7 @@ pub fn run() {
             ssh::commands::ssh_tmux_sessions,
             ssh::commands::ssh_probe_system,
             pty::commands::local_tmux_sessions,
+            flatpak::app_is_flatpak,
             pty::commands::pty_cwd,
             pty::commands::local_system_info,
             ssh::commands::ssh_resize,

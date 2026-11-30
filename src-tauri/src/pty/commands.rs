@@ -260,8 +260,13 @@ pub async fn daemon_live_sessions(state: State<'_, PtyState>) -> Result<Vec<Stri
 pub async fn local_tmux_sessions() -> Option<Vec<crate::ssh::types::TmuxSessionInfo>> {
     #[cfg(target_family = "unix")]
     {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let out = tokio::process::Command::new(shell)
+        // Flatpak 안이면 호스트의 셸로 호스트 tmux에 묻는다(#198).
+        let shell = if crate::flatpak::is_flatpak() {
+            crate::flatpak::host_login_shell()
+        } else {
+            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+        };
+        let out = crate::flatpak::tokio_command(&shell)
             .arg("-lc")
             .arg("tmux list-sessions -F '#{session_name}\t#{session_windows}\t#{session_attached}' 2>/dev/null")
             .output()
@@ -292,8 +297,12 @@ pub async fn local_system_info() -> Option<String> {
     #[cfg(target_family = "unix")]
     {
         // uname -srm 으로 OS/커널/머신을 받아오고(없으면 OS 상수로 폴백), 셸을 덧붙인다.
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "?".into());
-        let uname = tokio::process::Command::new("uname")
+        let shell = if crate::flatpak::is_flatpak() {
+            crate::flatpak::host_login_shell()
+        } else {
+            std::env::var("SHELL").unwrap_or_else(|_| "?".into())
+        };
+        let uname = crate::flatpak::tokio_command("uname")
             .arg("-srm")
             .output()
             .await

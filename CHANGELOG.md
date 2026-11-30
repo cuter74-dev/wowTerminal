@@ -8,6 +8,7 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 ## [Unreleased]
 
 ### Added
+- **Groundwork for a Flatpak (Flathub) build.** When wowTerminal runs inside the Flatpak sandbox, local tabs start your own login shell on the host through `flatpak-spawn --host` (so your shell, tmux, Claude Code and other tools are there), shell integration files are kept where the host can read them, and the app does not try to update itself (Flathub does). Nothing changes outside Flatpak. (#198)
 - **Install with Homebrew on macOS.** `brew tap cuter74-dev/tap`, `brew trust cuter74-dev/tap` (Homebrew 7+ asks once), then `brew install --cask wowterminal`. The README and the getting-started guide now have an Install section with every download option. (#197)
 
 ### Fixed

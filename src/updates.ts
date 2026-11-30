@@ -2,6 +2,7 @@
 // 알 수 없었다. 이제 켤 때·켜 둔 동안 4시간마다·절전에서 깨어났을 때 확인하고, 찾으면 안내 줄과
 // 서버 목록의 "↑ 버전" 버튼이 같은 상태를 본다. 저절로 재시작하지 않는다 — 사용자가 고른다.
 import { useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { markAppTeardown } from "./terminalRegistry";
@@ -43,12 +44,18 @@ let inflight: Promise<CheckResult> | null = null;
 
 export type CheckResult = "available" | "latest" | "failed";
 
+// Flatpak 판(#198)은 Flathub이 업데이트한다 — 자체 업데이터는 읽기 전용 /app을 바꿀 수 없다.
+let flatpak: Promise<boolean> | null = null;
+const isFlatpak = () =>
+  (flatpak ??= invoke<boolean>("app_is_flatpak").catch(() => false));
+
 /** 지금 한 번 확인한다. 엔드포인트가 없거나 오프라인이면 "failed" — 주기 확인은 조용히 다음에 다시 본다.
  *  `manual`(설정의 "업데이트 확인")이면 "나중에"로 숨긴 안내 줄도 다시 띄운다. */
 export function checkForUpdate(opts?: { manual?: boolean }): Promise<CheckResult> {
   const run = (inflight ??= (async (): Promise<CheckResult> => {
     lastCheck = Date.now();
     try {
+      if (await isFlatpak()) return "latest";
       const u = await check();
       if (!u) return "latest";
       if (u.version !== state.update?.version) set({ update: u, error: null });

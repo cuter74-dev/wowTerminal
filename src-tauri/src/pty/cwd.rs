@@ -140,6 +140,11 @@ fn run_with_timeout(mut cmd: std::process::Command, limit: std::time::Duration) 
 /// 이 PTY의 작업 폴더. `fg` = 전면 프로세스 그룹 리더(tcgetpgrp), `shell` = PTY에서 띄운 셸,
 /// `tty` = PTY의 tty 경로.
 pub fn session_cwd(fg: Option<i32>, shell: Option<i32>, tty: Option<&str>) -> Option<String> {
+    // Flatpak 안(#198)에서는 셸이 호스트에서 돌고, 여기서 보이는 pid는 샌드박스의 flatpak-spawn뿐이다
+    // (호스트 프로세스는 다른 pid 이름공간). 그 폴더는 틀린 답이라 아예 모른다고 한다 → 셸의 OSC 7을 쓴다.
+    if crate::flatpak::is_flatpak() {
+        return None;
+    }
     #[cfg(unix)]
     if let (Some(fg), Some(tty)) = (fg, tty) {
         if pid_name(fg).is_some_and(|n| n.starts_with("tmux")) {

@@ -6,7 +6,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use russh::keys::ssh_key::{HashAlg, PrivateKey};
 use serde::{Deserialize, Serialize};
@@ -102,12 +101,14 @@ pub fn generate(algorithm: &str, comment: &str) -> Result<(String, GeneratedMeta
         other => return Err(KeyStoreError::Key(format!("unsupported algorithm: {other}"))),
     };
 
-    let dir = std::env::temp_dir().join(format!("wowterm-keygen-{}", uuid::Uuid::new_v4()));
+    // Flatpak 안이면 ssh-keygen이 호스트에서 돈다 — 결과 파일을 둘 다 보는 폴더에 쓴다(#198).
+    let dir =
+        crate::flatpak::shared_tmp_dir().join(format!("wowterm-keygen-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir)?;
     let key_path = dir.join("id");
 
     let result = (|| {
-        let status = Command::new("ssh-keygen")
+        let status = crate::flatpak::command("ssh-keygen")
             .arg("-t")
             .arg(algo_flag)
             .arg("-N")
