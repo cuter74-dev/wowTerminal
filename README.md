@@ -23,7 +23,10 @@
 A context-aware AI terminal — a chat assistant that reads your terminal,<br/>
 an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
 
-<img src="docs/media/demo-ai-fix.gif" alt="wowTerminal AI assistant fixing a permission error: it reads the error, suggests a command card, and sends it to the terminal, where it waits for Enter" width="820" />
+**Running AI coding agents?** Tabs show when Claude Code, Codex or Gemini CLI is working (✻)<br/>
+or waiting for you (**?**) — locally, over SSH and inside tmux — with a desktop notification.
+
+<img src="docs/media/en/demo-ai-fix.gif" alt="wowTerminal AI assistant fixing a permission error: it reads the error, suggests command cards, and sends one to the terminal, where it waits for Enter" width="820" />
 
 [✨ Features](#features) • [📦 Install](#install) • [🚀 Getting started](#getting-started) • [⌨️ Shortcuts](docs/guide/shortcuts.md) • [🔐 SSH](docs/guide/ssh.md) • [📁 SFTP](docs/guide/sftp.md) • [🤖 AI](docs/guide/ai.md)
 
@@ -34,6 +37,18 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
 ---
 
 ## Features
+
+- **AI coding agents (Claude Code, Codex, Gemini CLI)**
+  - Each tab shows a turning ✻ while an agent works in it and an amber **?** when it is
+    waiting for you (a permission prompt or a question), with a desktop notification when an
+    agent in another tab starts waiting. It reads the agent's screen, so it works locally,
+    over SSH and inside tmux with nothing to set up.
+  - An **Agents** list in the left panel shows every agent in your tabs as waiting / finished /
+    working / idle and for how long; click one to jump to its tab.
+  - Shift+Enter inserts a newline in agent prompts, and ⌘V with an image in an SSH tab uploads
+    it to the server and types its path.
+
+  <img src="docs/media/en/demo-agent-waiting.gif" alt="Claude Code asks a question in one tab: the tab gets a ? badge, the Agents list shows Claude waiting, and clicking it jumps back to that tab" width="720" />
 
 - **AI assistant (multi-backend)**
   - Works with any OpenAI-compatible endpoint — OpenAI, Ollama, vLLM, TGI, self-hosted gateways.
@@ -47,12 +62,12 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
   - SSH key manager: generate or import keys.
   - TOFU host-key verification with `known_hosts` — first-contact confirmation and
     mismatch warnings to guard against man-in-the-middle attacks.
-  - Password prompt with optional save to the OS keychain (no plaintext on disk).
+  - Password prompt with optional save to the encrypted secret store (no plaintext on disk).
 - **SFTP file browser**
   - Dual local ↔ remote panes, upload/download with a progress bar and transfer queue.
   - Remote file search and Unix permission editing.
 
-  <img src="docs/media/demo-ssh-upload.gif" alt="Connecting to an SSH host with a double-click and uploading a file by dragging it from Finder onto the Files panel" width="720" />
+  <img src="docs/media/en/demo-ssh-upload.gif" alt="Connecting to an SSH host with a double-click and uploading a file by dragging it from Finder onto the Files panel" width="720" />
 
 - **Terminal core**
   - PTY-backed local shells, rendered with xterm.js (WebGL-accelerated).
@@ -61,7 +76,7 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
   - **Session restore** — on restart the previous tabs reopen: layout, local shells in their
     previous working directory, SSH tabs reconnecting, tmux panes re-attaching.
 
-    <img src="docs/media/demo-restart-session.gif" alt="Quitting and relaunching wowTerminal: the tmux job keeps counting and the tabs come back" width="720" />
+    <img src="docs/media/en/demo-restart-session.gif" alt="Quitting and relaunching wowTerminal: the tmux job keeps counting and the tabs come back" width="720" />
 
   - **tmux integration** — per-host auto-attach on SSH connect, a `⌘K` tmux session picker
     (local or remote, with attach/switch/create), and tab titles that follow the session.
@@ -75,7 +90,7 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
   - 11 UI languages (auto-detected from your OS locale, switchable in Settings).
   - Dark / light themes, configurable font and scrollback.
   - Import/export of hosts, groups, tags, and LLM backends (secrets and API keys stay in
-    the keychain — re-enter keys after importing).
+    the secret store — re-enter keys after importing).
 
 ## Tech stack
 
@@ -83,7 +98,7 @@ an SSH host manager, and a dual-pane SFTP file browser, in one fast desktop app.
 - **Frontend**: React 19 + TypeScript + Vite
 - **Terminal**: [xterm.js](https://xtermjs.org/) + [portable-pty](https://crates.io/crates/portable-pty)
 - **SSH/SFTP**: [russh](https://crates.io/crates/russh) + [russh-sftp](https://crates.io/crates/russh-sftp)
-- **Secrets**: OS keychain via [keyring](https://crates.io/crates/keyring)
+- **Secrets**: AES-256-GCM encrypted file (desktop, Android); iOS Keychain via [keyring](https://crates.io/crates/keyring)
 
 ## Install
 
@@ -146,7 +161,7 @@ Design notes are in [`docs/design/`](docs/design/); the dated development log is
 │       ├── ai/            # AI backends (OpenAI-compatible)
 │       ├── ssh/           # SSH manager, known_hosts
 │       ├── pty/           # PTY terminal core
-│       └── secrets/       # keychain-backed secret storage
+│       └── secrets/       # encrypted secret storage (file / iOS Keychain)
 └── docs/
     ├── design/            # design docs
     ├── guide/             # user guides (English)
@@ -155,8 +170,9 @@ Design notes are in [`docs/design/`](docs/design/); the dated development log is
 
 ## Security
 
-- API keys, SSH private keys, and passwords are never stored in plaintext — they live in
-  the OS keychain (Keychain on macOS, Credential Manager on Windows, Secret Service on Linux).
+- API keys, SSH private keys, and passwords are never stored in plaintext. On desktop they are
+  kept in an AES-256-GCM encrypted file in the app's config folder (key derived with Argon2);
+  the iOS app uses the system Keychain.
 - Host/group/tag export does **not** include secrets.
 - SSH connections verify host keys against `known_hosts` (trust-on-first-use).
 
