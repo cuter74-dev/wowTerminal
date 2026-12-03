@@ -12,6 +12,7 @@ import { LlmSetupModal } from "./LlmSetupModal";
 import { getTerminal, insertCommand } from "../terminalRegistry";
 import { setAskAIListener } from "../aiBus";
 import { LangDict, useT } from "../i18n";
+import { recordApiUsage } from "../apiUsage";
 import {
   ChatSession,
   loadSessions,
@@ -75,7 +76,12 @@ function AiMark({ size = 40 }: { size?: number }) {
 // 백엔드 ai_complete_stream이 Channel로 보내는 스트리밍 이벤트.
 type StreamEvent =
   | { type: "delta"; delta: string }
-  | { type: "done"; content: string }
+  | {
+      type: "done";
+      content: string;
+      /** 회사 API가 알려 준 토큰 수(#201). 모르는 서버면 null. */
+      usage?: { promptTokens: number; completionTokens: number } | null;
+    }
   | { type: "error"; message: string };
 
 const STR: LangDict<{
@@ -913,7 +919,10 @@ export function AIPanel({
       let acc = "";
       // 스트리밍으로 채울 빈 assistant 메시지를 미리 추가.
       setMessages([...display, { role: "assistant", content: "" }]);
+      const backendForUsage = current;
       channel.onmessage = (ev) => {
+        // 토큰 기록(#200)은 새 대화로 넘어간 뒤 끝난 응답도 센다 — 요금은 이미 나갔다.
+        if (ev.type === "done") recordApiUsage(backendForUsage, ev.usage);
         if (epoch !== chatEpochRef.current) return; // 새 대화로 리셋됨 — 이전 스트림 무시.
         if (ev.type === "delta") {
           acc += ev.delta;
