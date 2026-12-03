@@ -7,6 +7,8 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+## [0.22.4] — 2026-12-03
+
 ### Added
 - **Usage details when you click the AI usage bar** (desktop). A panel opens above the bar with, for each signed-in plan (Claude, Codex, Gemini), every limit as a bar with its percent and reset time, how long until the next reset, where you will land at the current pace (or when you would run out), a small graph of the last 24 hours (5-hour limits) or 7 days (weekly limits), and a link to that company's usage page. The graph history is kept only on this computer. A pay-as-you-go section shows the tokens the AI assistant used today and this month through the OpenAI, Anthropic and Gemini APIs. Esc or a click outside closes it. (#200)
 - **Use Claude, GPT or Gemini in the AI assistant with your own API key (pay as you go).** The backend presets now include OpenAI, Anthropic (Claude) and Google Gemini with each company's official OpenAI-compatible address, a current default model and a "Get an API key" link; the Claude preset no longer asks for a separate gateway. The model list works for Anthropic and Gemini, and uses the saved key when you edit a backend. The key stays in the app's secret store. (#201)
@@ -706,7 +708,8 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ---
 
-[Unreleased]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.3...HEAD
+[Unreleased]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.4...HEAD
+[0.22.4]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.3...v0.22.4
 [0.22.3]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.2...v0.22.3
 [0.22.2]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.1...v0.22.2
 [0.22.1]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.0...v0.22.1
