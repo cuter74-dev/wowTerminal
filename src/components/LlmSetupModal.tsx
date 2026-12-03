@@ -4,6 +4,8 @@ import { emit } from "@tauri-apps/api/event";
 import { LangDict, useT } from "../i18n";
 import { BackendInfo } from "../types";
 import { askConfirm } from "../askConfirm";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { API_KEY_URL, apiProviderOf } from "../apiProviders";
 
 /** 백엔드 추가/수정/삭제를 모든 AI 패널(탭별 인스턴스)에 알린다(#132). */
 function notifyBackendsChanged() {
@@ -27,11 +29,14 @@ function slugify(s: string): string {
 type PresetLabelKey =
   | "presetOpenai"
   | "presetClaude"
+  | "presetGemini"
   | "presetOllama"
   | "presetOllamaCloud"
   | "presetLmstudio"
   | "presetCustom";
 
+// 회사 API 프리셋(#201)은 각 회사의 OpenAI 호환 주소를 쓴다 — 쓴 만큼 그 회사에 요금이 나간다.
+// 기본 모델은 2026-12 각 회사 문서 기준(사용자가 ↻로 목록을 받아 바꿀 수 있다).
 const PRESETS: Array<{
   labelKey: PresetLabelKey;
   id: string;
@@ -45,15 +50,23 @@ const PRESETS: Array<{
     id: "openai",
     displayName: "OpenAI",
     apiBase: "https://api.openai.com/v1",
-    defaultModel: "gpt-4o-mini",
+    defaultModel: "gpt-6.2-sol",
     needsApiKey: true,
   },
   {
     labelKey: "presetClaude",
     id: "claude",
     displayName: "Claude",
-    apiBase: "",
-    defaultModel: "claude-3-5-sonnet-latest",
+    apiBase: "https://api.anthropic.com/v1",
+    defaultModel: "claude-sonnet-5-5",
+    needsApiKey: true,
+  },
+  {
+    labelKey: "presetGemini",
+    id: "gemini",
+    displayName: "Gemini",
+    apiBase: "https://generativelanguage.googleapis.com/v1beta/openai",
+    defaultModel: "gemini-3.8-flash",
     needsApiKey: true,
   },
   {
@@ -103,6 +116,9 @@ const STR: LangDict<{
     addBackend: string;
     presetOpenai: string;
     presetClaude: string;
+    presetGemini: string;
+    getKey: string;
+    paygHint: string;
     presetOllama: string;
     presetOllamaCloud: string;
     presetLmstudio: string;
@@ -138,8 +154,11 @@ const STR: LangDict<{
     delete: "Delete",
     duplicate: "Duplicate",
     addBackend: "+ Add backend",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — requires OpenAI-compatible gateway",
+    presetOpenai: "OpenAI (GPT) — API key, pay as you go",
+    presetClaude: "Anthropic (Claude) — API key, pay as you go",
+    presetGemini: "Google Gemini — API key, pay as you go",
+    getKey: "Get an API key ↗",
+    paygHint: "Billed by the provider for what you use.",
     presetOllama: "Ollama (local)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -176,8 +195,11 @@ const STR: LangDict<{
     delete: "삭제",
     duplicate: "복제",
     addBackend: "+ 백엔드 추가",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — OpenAI 호환 게이트웨이 필요",
+    presetOpenai: "OpenAI (GPT) — API 키, 쓴 만큼 결제",
+    presetClaude: "Anthropic (Claude) — API 키, 쓴 만큼 결제",
+    presetGemini: "Google Gemini — API 키, 쓴 만큼 결제",
+    getKey: "API 키 받기 ↗",
+    paygHint: "쓴 만큼 그 회사에서 요금이 나갑니다.",
     presetOllama: "Ollama (로컬)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -213,8 +235,11 @@ const STR: LangDict<{
     delete: "Eliminar",
     duplicate: "Duplicar",
     addBackend: "+ Añadir backend",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — requiere una puerta de enlace compatible con OpenAI",
+    presetOpenai: "OpenAI (GPT) — clave API, pago por uso",
+    presetClaude: "Anthropic (Claude) — clave API, pago por uso",
+    presetGemini: "Google Gemini — clave API, pago por uso",
+    getKey: "Obtener una clave API ↗",
+    paygHint: "El proveedor cobra según el uso.",
     presetOllama: "Ollama (local)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -251,8 +276,11 @@ const STR: LangDict<{
     delete: "删除",
     duplicate: "复制",
     addBackend: "+ 添加后端",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — 需要 OpenAI 兼容网关",
+    presetOpenai: "OpenAI (GPT) — API 密钥，按量付费",
+    presetClaude: "Anthropic (Claude) — API 密钥，按量付费",
+    presetGemini: "Google Gemini — API 密钥，按量付费",
+    getKey: "获取 API 密钥 ↗",
+    paygHint: "由服务商按用量计费。",
     presetOllama: "Ollama（本地）",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -289,8 +317,11 @@ const STR: LangDict<{
     delete: "削除",
     duplicate: "複製",
     addBackend: "+ バックエンドを追加",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — OpenAI 互換ゲートウェイが必要",
+    presetOpenai: "OpenAI (GPT) — API キー、従量課金",
+    presetClaude: "Anthropic (Claude) — API キー、従量課金",
+    presetGemini: "Google Gemini — API キー、従量課金",
+    getKey: "API キーを取得 ↗",
+    paygHint: "使った分だけ提供元から請求されます。",
     presetOllama: "Ollama（ローカル）",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -327,8 +358,11 @@ const STR: LangDict<{
     delete: "Удалить",
     duplicate: "Дублировать",
     addBackend: "+ Добавить бэкенд",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — требуется шлюз, совместимый с OpenAI",
+    presetOpenai: "OpenAI (GPT) — API-ключ, оплата по факту",
+    presetClaude: "Anthropic (Claude) — API-ключ, оплата по факту",
+    presetGemini: "Google Gemini — API-ключ, оплата по факту",
+    getKey: "Получить API-ключ ↗",
+    paygHint: "Провайдер берёт плату по факту использования.",
     presetOllama: "Ollama (локально)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -365,8 +399,11 @@ const STR: LangDict<{
     delete: "Supprimer",
     duplicate: "Dupliquer",
     addBackend: "+ Ajouter un backend",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — nécessite une passerelle compatible OpenAI",
+    presetOpenai: "OpenAI (GPT) — clé API, paiement à l'usage",
+    presetClaude: "Anthropic (Claude) — clé API, paiement à l'usage",
+    presetGemini: "Google Gemini — clé API, paiement à l'usage",
+    getKey: "Obtenir une clé API ↗",
+    paygHint: "Le fournisseur facture selon l'usage.",
     presetOllama: "Ollama (local)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -403,8 +440,11 @@ const STR: LangDict<{
     delete: "Löschen",
     duplicate: "Duplizieren",
     addBackend: "+ Backend hinzufügen",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — erfordert ein OpenAI-kompatibles Gateway",
+    presetOpenai: "OpenAI (GPT) — API-Schlüssel, nutzungsbasiert",
+    presetClaude: "Anthropic (Claude) — API-Schlüssel, nutzungsbasiert",
+    presetGemini: "Google Gemini — API-Schlüssel, nutzungsbasiert",
+    getKey: "API-Schlüssel holen ↗",
+    paygHint: "Der Anbieter rechnet nach Verbrauch ab.",
     presetOllama: "Ollama (lokal)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -441,8 +481,11 @@ const STR: LangDict<{
     delete: "Xóa",
     duplicate: "Nhân bản",
     addBackend: "+ Thêm backend",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — cần cổng tương thích OpenAI",
+    presetOpenai: "OpenAI (GPT) — khóa API, trả theo mức dùng",
+    presetClaude: "Anthropic (Claude) — khóa API, trả theo mức dùng",
+    presetGemini: "Google Gemini — khóa API, trả theo mức dùng",
+    getKey: "Lấy khóa API ↗",
+    paygHint: "Nhà cung cấp tính phí theo mức sử dụng.",
     presetOllama: "Ollama (cục bộ)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -479,8 +522,11 @@ const STR: LangDict<{
     delete: "Hapus",
     duplicate: "Duplikat",
     addBackend: "+ Tambah backend",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — memerlukan gateway kompatibel OpenAI",
+    presetOpenai: "OpenAI (GPT) — kunci API, bayar sesuai pemakaian",
+    presetClaude: "Anthropic (Claude) — kunci API, bayar sesuai pemakaian",
+    presetGemini: "Google Gemini — kunci API, bayar sesuai pemakaian",
+    getKey: "Dapatkan kunci API ↗",
+    paygHint: "Penyedia menagih sesuai pemakaian.",
     presetOllama: "Ollama (lokal)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -517,8 +563,11 @@ const STR: LangDict<{
     delete: "हटाएं",
     duplicate: "डुप्लिकेट",
     addBackend: "+ बैकएंड जोड़ें",
-    presetOpenai: "OpenAI",
-    presetClaude: "Anthropic (Claude) — OpenAI-संगत गेटवे आवश्यक",
+    presetOpenai: "OpenAI (GPT) — API कुंजी, जितना उपयोग उतना भुगतान",
+    presetClaude: "Anthropic (Claude) — API कुंजी, जितना उपयोग उतना भुगतान",
+    presetGemini: "Google Gemini — API कुंजी, जितना उपयोग उतना भुगतान",
+    getKey: "API कुंजी पाएँ ↗",
+    paygHint: "प्रदाता उपयोग के अनुसार शुल्क लेता है।",
     presetOllama: "Ollama (लोकल)",
     presetOllamaCloud: "Ollama Cloud",
     presetLmstudio: "LM Studio (local)",
@@ -792,6 +841,8 @@ function BackendForm({
   const [modelsErr, setModelsErr] = useState<string | null>(null);
   // Ollama로 보이는 apiBase면(로컬 11434 또는 ollama 포함) 모델 목록을 자동 조회.
   const isOllama = /11434/.test(apiBase) || /ollama/i.test(apiBase);
+  // 회사 API(OpenAI·Anthropic·Gemini)면 'API 키 받기' 링크를 보인다(#201).
+  const apiProvider = apiProviderOf(apiBase);
 
   async function refreshModels() {
     if (!apiBase.trim()) return;
@@ -801,6 +852,8 @@ function BackendForm({
       const list = await invoke<string[]>("ai_list_models", {
         apiBase: apiBase.trim(),
         apiKey: apiKey || null,
+        // 저장된 백엔드를 고칠 땐 키를 다시 넣지 않아도 저장된 키로 목록을 받는다(#201).
+        backendId: initial?.hasApiKey ? initial.id : null,
       });
       setModels(list);
     } catch (e) {
@@ -940,7 +993,7 @@ function BackendForm({
             <input
               value={defaultModel}
               onChange={(e) => setDefaultModel(e.target.value)}
-              placeholder="gpt-4o-mini"
+              placeholder="gpt-6.2-sol"
               list={models.length ? "llm-model-list" : undefined}
               style={{ ...inputStyle, flex: 1 }}
             />
@@ -1033,6 +1086,18 @@ function BackendForm({
             {showApiKey ? "🙈" : "👁"}
           </button>
         </div>
+        {apiProvider && (
+          <div style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 4, fontSize: 11, color: "#888" }}>
+            <button
+              type="button"
+              onClick={() => void openUrl(API_KEY_URL[apiProvider]).catch(() => {})}
+              style={{ background: "none", border: "none", padding: 0, color: "#4a9eff", cursor: "pointer", fontSize: 11 }}
+            >
+              {t.getKey}
+            </button>
+            <span>{t.paygHint}</span>
+          </div>
+        )}
       </Field>
 
       {error && <div style={{ color: "#fdd", fontSize: 12 }}>{error}</div>}
