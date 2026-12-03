@@ -7,10 +7,25 @@ daemon, detached windows, local tabs) don't go here. Full change history: `CHANG
 
 | App version | Play versionCode | App Store version (build) |
 |---|---|---|
+| 0.22.4 | 22004 | 1.0.25 (0.22.4.22004) |
 | 0.22.3 | 22003 | 1.0.24 (0.22.3.22003) |
 | 0.22.2 | 22002 | 1.0.23 (0.22.2.22002) |
 | 0.22.1 | 22001 | 1.0.22 (0.22.1.22001) |
 | 0.22.0 | 22000 | 1.0.21 |
+
+## 0.22.4 — 2026-12-03
+
+**en-US (Play, App Store)**
+```
+- Use Claude, GPT or Gemini in the AI assistant with your own API key, paid as you go. Pick OpenAI, Anthropic or Google Gemini when adding a backend.
+- tmux and other full-screen programs over SSH now fill the whole terminal when the app starts, reconnects or the screen size changes.
+```
+
+**ko-KR (Play)**
+```
+- AI 어시스턴트에서 내 API 키로 Claude, GPT, Gemini를 쓴 만큼 결제해 쓸 수 있습니다. 백엔드를 추가할 때 OpenAI, Anthropic, Google Gemini를 고르세요.
+- SSH에서 tmux 같은 전체 화면 프로그램이 앱을 켤 때, 다시 연결할 때, 화면 크기가 바뀔 때도 터미널 전체에 그려집니다.
+```
 
 ## 0.22.3 — 2026-11-20
 
