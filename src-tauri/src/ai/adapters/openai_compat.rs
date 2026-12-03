@@ -4,6 +4,8 @@
 //! - OpenAI 본가 (`https://api.openai.com/v1`)
 //! - 자체 호스팅 vLLM / TGI / Together AI 등
 //! - Ollama의 OpenAI 엔드포인트 (`http://localhost:11434/v1`)
+//! - Anthropic(`https://api.anthropic.com/v1`)·Google Gemini
+//!   (`https://generativelanguage.googleapis.com/v1beta/openai`)의 OpenAI 호환 주소 (#201)
 
 use async_trait::async_trait;
 use reqwest::{Client, StatusCode};
@@ -22,7 +24,11 @@ pub struct OpenAiCompatibleBackend {
 }
 
 impl OpenAiCompatibleBackend {
-    pub fn new(id: impl Into<String>, api_base: impl Into<String>, api_key: Option<String>) -> Self {
+    pub fn new(
+        id: impl Into<String>,
+        api_base: impl Into<String>,
+        api_key: Option<String>,
+    ) -> Self {
         Self {
             id: id.into(),
             // 앞뒤 공백 + 끝 슬래시 제거 (사용자 입력에 trailing space가 흔함).
@@ -51,6 +57,12 @@ impl OpenAiCompatibleBackend {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .or(self.reasoning_effort.as_deref())
+    }
+
+    /// 스트림 끝에 토큰 사용량을 달라고(`stream_options.include_usage`) 해도 되는 곳인지(#201).
+    /// 문서로 지원을 확인한 세 회사 API만 — 다른 서버는 모르는 필드에 400을 낼 수 있어 지금처럼 보낸다.
+    fn wants_stream_usage(&self) -> bool {
+        stream_usage_host(&self.api_base)
     }
 
     fn chat_url(&self) -> String {
@@ -123,6 +135,11 @@ impl AiBackend for OpenAiCompatibleBackend {
         // 스트리밍 경로에도 사고력 강도 주입(#129 — #123 때 이 경로가 누락돼 있었다).
         body.reasoning_effort = self.effective_reasoning(&req);
         body.stream = Some(true);
+        if self.wants_stream_usage() {
+            body.stream_options = Some(StreamOptions {
+                include_usage: true,
+            });
+        }
 
         let mut builder = self.http.post(self.chat_url()).json(&body);
         if let Some(key) = &self.api_key {
@@ -143,6 +160,7 @@ impl AiBackend for OpenAiCompatibleBackend {
         let mut stream = resp.bytes_stream();
         let mut buf = String::new();
         let mut full = String::new();
+        let mut usage: Option<TokenUsage> = None;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| AiError::Network(e.to_string()))?;
             buf.push_str(&String::from_utf8_lossy(&chunk));
@@ -158,6 +176,13 @@ impl AiBackend for OpenAiCompatibleBackend {
                     continue;
                 }
                 if let Ok(ev) = serde_json::from_str::<OpenAiStreamChunk>(data) {
+                    // include_usage면 마지막 청크(choices 빈 배열)에 사용량이 온다.
+                    if let Some(u) = ev.usage {
+                        usage = Some(TokenUsage {
+                            prompt_tokens: u.prompt_tokens,
+                            completion_tokens: u.completion_tokens,
+                        });
+                    }
                     if let Some(choice) = ev.choices.into_iter().next() {
                         if let Some(content) = choice.delta.content {
                             if !content.is_empty() {
@@ -173,7 +198,7 @@ impl AiBackend for OpenAiCompatibleBackend {
         Ok(ChatResponse {
             content: full,
             model,
-            usage: None,
+            usage,
         })
     }
 }
@@ -201,6 +226,30 @@ struct OpenAiChatRequest<'a> {
     reasoning_effort: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
+}
+
+/// `stream_options.include_usage`를 지원한다고 문서에 적힌 API 주소인지(#201).
+pub fn stream_usage_host(api_base: &str) -> bool {
+    let host = api_base
+        .trim()
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "api.openai.com" | "api.anthropic.com" | "generativelanguage.googleapis.com"
+    )
 }
 
 impl<'a> From<&'a ChatRequest> for OpenAiChatRequest<'a> {
@@ -212,6 +261,7 @@ impl<'a> From<&'a ChatRequest> for OpenAiChatRequest<'a> {
             max_tokens: req.max_tokens,
             reasoning_effort: None,
             stream: None,
+            stream_options: None,
         }
     }
 }
@@ -254,7 +304,9 @@ struct OpenAiResponseMessage {
 
 #[derive(Deserialize)]
 struct OpenAiUsage {
+    #[serde(default)]
     prompt_tokens: u32,
+    #[serde(default)]
     completion_tokens: u32,
 }
 
@@ -262,15 +314,21 @@ struct OpenAiUsage {
 
 #[derive(Deserialize)]
 struct OpenAiStreamChunk {
+    #[serde(default)]
     choices: Vec<OpenAiStreamChoice>,
+    /// include_usage를 요청했을 때 마지막 청크에만 온다(#201). 다른 청크는 없거나 null.
+    #[serde(default)]
+    usage: Option<OpenAiUsage>,
 }
 
 #[derive(Deserialize)]
 struct OpenAiStreamChoice {
+    // 끝 청크엔 delta 없이 finish_reason만 오는 서버가 있다 — 그 청크의 usage를 잃지 않게.
+    #[serde(default)]
     delta: OpenAiDelta,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct OpenAiDelta {
     content: Option<String>,
 }
@@ -319,11 +377,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let backend = OpenAiCompatibleBackend::new(
-            "test",
-            server.uri(),
-            Some("test-key".into()),
-        );
+        let backend = OpenAiCompatibleBackend::new("test", server.uri(), Some("test-key".into()));
         let resp = backend.complete(sample_request()).await.expect("should ok");
         assert_eq!(resp.content, "hello");
         assert_eq!(resp.model, "gpt-4o-mini");
@@ -415,5 +469,69 @@ mod tests {
         let backend = OpenAiCompatibleBackend::new("local", server.uri(), None);
         let resp = backend.complete(sample_request()).await.expect("ok");
         assert_eq!(resp.content, "ok");
+    }
+    #[test]
+    fn stream_usage_only_for_known_hosts() {
+        assert!(stream_usage_host("https://api.openai.com/v1"));
+        assert!(stream_usage_host("https://api.anthropic.com/v1/"));
+        assert!(stream_usage_host(
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        ));
+        assert!(!stream_usage_host("http://localhost:11434/v1"));
+        assert!(!stream_usage_host("https://ollama.com/v1"));
+        assert!(!stream_usage_host("https://api.openai.com.evil.example/v1"));
+        assert!(!stream_usage_host(""));
+    }
+
+    #[tokio::test]
+    async fn stream_returns_usage_from_last_chunk() {
+        let server = MockServer::start().await;
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"he\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"llo\"}}],\"usage\":null}\n\n",
+            "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        Mock::given(method("POST"))
+            .and(path("/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let backend = OpenAiCompatibleBackend::new("t", server.uri(), None);
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let s2 = seen.clone();
+        let resp = backend
+            .complete_stream(
+                sample_request(),
+                Box::new(move |d| s2.lock().unwrap().push_str(&d)),
+            )
+            .await
+            .expect("ok");
+        assert_eq!(resp.content, "hello");
+        assert_eq!(*seen.lock().unwrap(), "hello");
+        let u = resp.usage.expect("usage from last chunk");
+        assert_eq!((u.prompt_tokens, u.completion_tokens), (12, 3));
+    }
+
+    #[test]
+    fn local_server_request_has_no_stream_options() {
+        // 모르는 서버엔 지금과 똑같은 본문 — stream_options 필드 자체가 없어야 한다.
+        let req = sample_request();
+        let mut body = OpenAiChatRequest::from(&req);
+        body.stream = Some(true);
+        let v = serde_json::to_value(&body).unwrap();
+        assert!(v.get("stream_options").is_none());
+        body.stream_options = Some(StreamOptions {
+            include_usage: true,
+        });
+        let v = serde_json::to_value(&body).unwrap();
+        assert_eq!(v["stream_options"]["include_usage"], true);
     }
 }

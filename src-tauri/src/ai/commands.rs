@@ -50,9 +50,25 @@ pub async fn ai_complete(
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum StreamEvent {
-    Delta { delta: String },
-    Done { content: String },
-    Error { message: String },
+    Delta {
+        delta: String,
+    },
+    Done {
+        content: String,
+        /// 회사 API가 알려 준 토큰 수(#201). 모르는 서버면 None.
+        usage: Option<StreamUsage>,
+    },
+    Error {
+        message: String,
+    },
+}
+
+/// 응답 하나에 쓴 토큰 수 — 사용량 창(#200)이 오늘·이번 달 합계를 낸다.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
 }
 
 #[tauri::command]
@@ -66,10 +82,17 @@ pub async fn ai_complete_stream(
     let on_delta: crate::ai::DeltaSink = Box::new(move |delta| {
         let _ = sink.send(StreamEvent::Delta { delta });
     });
-    match registry.complete_stream(&backend_id, request, on_delta).await {
+    match registry
+        .complete_stream(&backend_id, request, on_delta)
+        .await
+    {
         Ok(resp) => {
             let _ = on_event.send(StreamEvent::Done {
                 content: resp.content,
+                usage: resp.usage.map(|u| StreamUsage {
+                    prompt_tokens: u.prompt_tokens,
+                    completion_tokens: u.completion_tokens,
+                }),
             });
         }
         Err(e) => {
@@ -133,11 +156,64 @@ struct ModelEntry {
 }
 
 /// OpenAI 호환 `/models` 엔드포인트로 사용 가능한 모델 목록을 가져온다.
-/// Ollama(`http://localhost:11434/v1`)의 `/v1/models`로 로컬 설치 모델을 나열하는 용도.
+/// Ollama(`http://localhost:11434/v1`)의 로컬 모델, 회사 API(#201)의 모델 목록.
+/// `api_key`가 비어 있고 `backend_id`가 오면(저장된 백엔드 고치기) 저장된 키를 쓴다 — 키는
+/// 이 요청 한 번에만 쓰고 프론트로 돌려보내지 않는다.
 #[tauri::command]
 pub async fn ai_list_models(
     api_base: String,
     api_key: Option<String>,
+    backend_id: Option<String>,
+    state: State<'_, AiState>,
+) -> Result<Vec<String>, String> {
+    let typed = api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let key = match (typed, backend_id) {
+        (Some(k), _) => Some(k),
+        (None, Some(id)) => stored_key(&state, &id),
+        (None, None) => None,
+    };
+    list_models(&api_base, key.as_deref()).await
+}
+
+/// 저장된 백엔드의 API 키(없거나 못 읽으면 None).
+fn stored_key(state: &AiState, id: &str) -> Option<String> {
+    let cfg = state
+        .backends
+        .list()
+        .ok()?
+        .into_iter()
+        .find(|b| config_id(b) == id)?;
+    let sid = config_secret_id(&cfg)?;
+    let bytes = state.secrets.load(sid).ok()?;
+    std::str::from_utf8(bytes.as_slice())
+        .ok()
+        .map(str::to_string)
+}
+
+/// Anthropic 주소인지 — 모델 목록은 OpenAI 호환 층이 아니라 원래 API라 키를 `x-api-key`로 보낸다.
+fn is_anthropic(api_base: &str) -> bool {
+    api_base
+        .trim()
+        .split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split(['/', ':'])
+        .next()
+        .is_some_and(|h| h.eq_ignore_ascii_case("api.anthropic.com"))
+}
+
+pub async fn list_models(api_base: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+    fetch_models(api_base, api_key, is_anthropic(api_base)).await
+}
+
+async fn fetch_models(
+    api_base: &str,
+    api_key: Option<&str>,
+    anthropic: bool,
 ) -> Result<Vec<String>, String> {
     let base = api_base.trim().trim_end_matches('/');
     let url = if base.ends_with("/models") {
@@ -147,16 +223,31 @@ pub async fn ai_list_models(
     };
     let client = reqwest::Client::new();
     let mut req = client.get(&url);
-    if let Some(k) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        req = req.bearer_auth(k);
+    if let Some(k) = api_key.map(str::trim).filter(|s| !s.is_empty()) {
+        req = if anthropic {
+            req.header("x-api-key", k)
+                .header("anthropic-version", "2023-06-01")
+        } else {
+            req.bearer_auth(k)
+        };
+    }
+    if anthropic {
+        // 기본 20개라 한 번에 넉넉히 받는다.
+        req = req.query(&[("limit", "1000")]);
     }
     let resp = req.send().await.map_err(|e| format!("요청 실패: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
     let parsed: ModelsResp = resp.json().await.map_err(|e| format!("파싱 실패: {e}"))?;
-    let mut models: Vec<String> = parsed.data.into_iter().map(|m| m.id).collect();
+    // Gemini는 id가 "models/gemini-…"로 온다 — 채팅 요청엔 앞부분 없이 쓰므로 뗀다.
+    let mut models: Vec<String> = parsed
+        .data
+        .into_iter()
+        .map(|m| m.id.strip_prefix("models/").unwrap_or(&m.id).to_string())
+        .collect();
     models.sort();
+    models.dedup();
     Ok(models)
 }
 
@@ -215,7 +306,10 @@ pub async fn ai_save_backend(
         default_model: args.default_model,
         reasoning_effort: args.reasoning_effort,
     });
-    state.backends.upsert(config.clone()).map_err(|e| e.to_string())?;
+    state
+        .backends
+        .upsert(config.clone())
+        .map_err(|e| e.to_string())?;
 
     // registry에도 즉시 반영.
     register_backend(&registry, &config, state.secrets.as_ref()).await?;
@@ -281,5 +375,71 @@ async fn register_backend(
             registry.register(backend).await;
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    #[test]
+    fn anthropic_host_detection() {
+        assert!(is_anthropic("https://api.anthropic.com/v1"));
+        assert!(is_anthropic(" https://API.anthropic.com/v1/ "));
+        assert!(!is_anthropic("https://api.openai.com/v1"));
+        assert!(!is_anthropic("https://api.anthropic.com.example/v1"));
+    }
+
+    #[tokio::test]
+    async fn anthropic_models_use_x_api_key() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .and(header("x-api-key", "k-test"))
+            .and(header("anthropic-version", "2023-06-01"))
+            .and(query_param("limit", "1000"))
+            .and(|r: &Request| !r.headers.contains_key("authorization"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {"type": "model", "id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5"},
+                    {"type": "model", "id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"}
+                ],
+                "has_more": false
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = fetch_models(&format!("{}/v1", server.uri()), Some("k-test"), true)
+            .await
+            .expect("ok");
+        assert_eq!(got, vec!["claude-haiku-5-5", "claude-sonnet-5-5"]);
+    }
+
+    #[tokio::test]
+    async fn gemini_model_ids_lose_prefix() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1beta/openai/models"))
+            .and(header("authorization", "Bearer g-test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [
+                    {"id": "models/gemini-3.8-flash", "object": "model"},
+                    {"id": "models/gemini-4-neon", "object": "model"}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = fetch_models(
+            &format!("{}/v1beta/openai/", server.uri()),
+            Some("g-test"),
+            false,
+        )
+        .await
+        .expect("ok");
+        assert_eq!(got, vec!["gemini-3.8-flash", "gemini-4-neon"]);
     }
 }
