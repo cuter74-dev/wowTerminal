@@ -17,7 +17,8 @@ import {
   broadcastInput,
   isAppTeardown,
 } from "../terminalRegistry";
-import { emitCommandDone, emitTitleChange, emitAgentStatus, emitPaneNotice } from "../commandBus";
+import { emitCommandDone, emitTitleChange, emitAgentStatus, emitPaneNotice, emitTmuxScreen } from "../commandBus";
+import { tmuxLeftMarker, tmuxStatusLine } from "../tmuxScreen";
 import { Osc99Collector, parseOsc777, parseOsc9, parseProgramStatus, programStatusToScan } from "../agentSignals";
 import { scanAgent, type AgentScan } from "../aiActivity";
 import { SessionLogger } from "../sessionLog";
@@ -693,8 +694,52 @@ export function Terminal({
       replayedAgent = null;
       publishAgent(next);
     }
+    // (#202) SSH 탭이 붙은 tmux 세션 — 대체 화면의 tmux 상태줄과, tmux를 떠난 뒤 남는 `[detached …]`·
+    // `[exited]`를 App에 알린다. App이 서버 세션 목록과 맞춰 기억하고, 재접속·재시작 때 다시 붙인다.
+    // 상태줄 오른쪽 시계는 1분마다 바뀌므로 왼쪽(세션 이름) 부분이 바뀔 때만 알린다.
+    let tmuxInside = false;
+    let tmuxKey: string | null = null;
+    let tmuxLeftCheckUntil = 0;
+    const tmuxScan = () => {
+      if (source.kind !== "ssh" || !paneId || replaying > 0) return;
+      const b = term.buffer.active;
+      const row = (i: number) => b.getLine(b.baseY + i)?.translateToString(true) ?? "";
+      if (b.type === "alternate") {
+        const st = tmuxStatusLine([row(0), row(term.rows - 1)]);
+        if (!st) return;
+        tmuxInside = true;
+        tmuxLeftCheckUntil = 0;
+        const key = /^\[[^\]\s]*\]/.exec(st)?.[0] ?? st.split(" ")[0];
+        if (key === tmuxKey) return;
+        tmuxKey = key;
+        emitTmuxScreen({ paneId, status: st });
+        return;
+      }
+      // 대체 화면을 막 벗어났다 — 떠남 표시는 다음 출력에 올 수 있어 잠시 더 본다.
+      if (tmuxInside) {
+        tmuxInside = false;
+        tmuxKey = null;
+        tmuxLeftCheckUntil = Date.now() + 5000;
+      }
+      if (!tmuxLeftCheckUntil) return;
+      if (Date.now() > tmuxLeftCheckUntil) {
+        tmuxLeftCheckUntil = 0;
+        return;
+      }
+      const lines: string[] = [];
+      for (let i = 0; i < term.rows; i++) lines.push(row(i));
+      if (tmuxLeftMarker(lines)) {
+        tmuxLeftCheckUntil = 0;
+        emitTmuxScreen({ paneId, left: true });
+      }
+    };
     const aiScan = (settled = false) => {
       aiScanTimer = 0;
+      try {
+        tmuxScan();
+      } catch {
+        /* 화면 읽기 실패는 무시 — tmux 기억만 건너뛴다 */
+      }
       if (oscActive) return;
       let next: AgentScan | null;
       try {

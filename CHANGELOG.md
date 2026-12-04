@@ -7,6 +7,12 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+### Added
+- **SSH tabs remember the tmux session you are in, however you got there.** Typing `tmux attach` yourself, using an alias, or switching sessions inside tmux now works like picking a session with ⌘⇧K: when the connection drops and you press Enter to reconnect, or when the app restarts, the tab goes back into that session. The name is read from tmux's status line and checked against the server's session list; detaching, or the session ending, makes the tab forget it. (#202)
+
+### Fixed
+- **A remembered tmux session is kept after a restart that reconnects to a still-running SSH session.** The next reconnect after such a restart used to open a plain shell instead of going back into tmux. (#202)
+
 ## [0.22.4] — 2026-12-03
 
 ### Added

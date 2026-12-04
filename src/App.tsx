@@ -12,7 +12,8 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import { onAgentStatus, onCommandDone, onPaneNotice, onTitleChange } from "./commandBus";
+import { onAgentStatus, onCommandDone, onPaneNotice, onTitleChange, onTmuxScreen } from "./commandBus";
+import { matchTmuxSession, resolveTmuxSession } from "./tmuxScreen";
 import { AGENT_NAMES } from "./aiActivity";
 import { AgentPanel, type AgentRow, type PaneAgent } from "./components/AgentPanel";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -95,6 +96,7 @@ import {
   SshHost,
   Tab,
   TerminalSource,
+  TmuxSessionInfo,
   collectLeaves,
   findLeaf,
   firstLeafId,
@@ -943,6 +945,20 @@ function App() {
     },
     [labelForSource],
   );
+  /** tmux를 떠난 leaf의 탭 라벨을 기본 라벨로 되돌린다 (#202). 셸이 제목을 보내면 그걸로 바뀐다. */
+  const unlabelTabForLeaf = useCallback(
+    (leafId: string) => {
+      setTabs((prev) =>
+        prev.map((tab) => {
+          const leaf = findLeaf(tab.root, leafId);
+          if (!leaf || leaf.kind !== "leaf") return tab;
+          const next = labelForSource(leaf.source);
+          return tab.label === next ? tab : { ...tab, label: next };
+        }),
+      );
+    },
+    [labelForSource],
+  );
 
   // 복원된 leaf의 tmux 재attach (#90). 반드시 leaf가 **보이고 크기가 잡힌 뒤** 호출해야
   // 한다 — 숨김(0크기) 상태로 attach하면 tmux가 기본 80x24로 그려 TUI가 줄바꿈된 채 열린다.
@@ -1071,6 +1087,67 @@ function App() {
       );
     });
   }, [labelForSource]);
+
+  // (#202) SSH 탭이 붙은 tmux 세션을 화면(상태줄)에서 알아채 기억한다 — `tmux attach`를 직접 입력했거나
+  // tmux 안에서 세션을 바꿔도 ⌘⇧K로 고른 것처럼 재접속·재시작 때 그 세션으로 돌아간다. 이름은 서버
+  // 세션 목록과 맞을 때만 받는다. tmux를 떠난 표시를 보면 잊는다(다음 재접속에 끌고 들어가지 않게).
+  const tmuxChecking = useRef<Record<string, true>>({});
+  // 확인하는 사이 상태줄이 또 바뀌었으면(세션을 연달아 바꿈) 끝난 뒤 마지막 것으로 한 번 더 본다.
+  const tmuxQueued = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const handle = ({ paneId, status, left }: { paneId: string; status?: string; left?: true }) => {
+      let src: TerminalSource | null = null;
+      for (const t of tabsRef.current) {
+        const l = findLeaf(t.root, paneId);
+        if (l && l.kind === "leaf") {
+          src = l.source;
+          break;
+        }
+      }
+      if (!src || src.kind !== "ssh") return;
+      if (left) {
+        delete tmuxQueued.current[paneId];
+        const had = tmuxByLeaf.current[paneId] ?? initTmuxByLeaf.current[paneId];
+        delete tmuxByLeaf.current[paneId];
+        delete initTmuxByLeaf.current[paneId];
+        if (had) unlabelTabForLeaf(paneId);
+        return;
+      }
+      if (!status) return;
+      const pending = initTmuxByLeaf.current[paneId];
+      const known = tmuxByLeaf.current[paneId] ?? pending ?? null;
+      if (known && matchTmuxSession(status, [known]) === known) {
+        // 이미 그 세션 안이다 — 복원용 attach 예약이 남아 있으면 tmux 안 프로그램에 입력되지 않게 치운다.
+        if (pending && !tmuxByLeaf.current[paneId]) tmuxByLeaf.current[paneId] = pending;
+        delete initTmuxByLeaf.current[paneId];
+        return;
+      }
+      const sid = sessionByLeaf.current[paneId];
+      if (!sid) return;
+      if (tmuxChecking.current[paneId]) {
+        tmuxQueued.current[paneId] = status;
+        return;
+      }
+      tmuxChecking.current[paneId] = true;
+      void resolveTmuxSession(status, known, async () => {
+        const list = await invoke<TmuxSessionInfo[] | null>("ssh_tmux_sessions", { sessionId: sid });
+        return list ? list.map((s) => s.name) : null;
+      })
+        .then((name) => {
+          if (!name || sessionByLeaf.current[paneId] !== sid) return;
+          tmuxByLeaf.current[paneId] = name;
+          delete initTmuxByLeaf.current[paneId];
+          labelTabForLeaf(paneId, name);
+        })
+        .finally(() => {
+          delete tmuxChecking.current[paneId];
+          const next = tmuxQueued.current[paneId];
+          delete tmuxQueued.current[paneId];
+          if (next !== undefined) handle({ paneId, status: next });
+        });
+    };
+    return onTmuxScreen(handle);
+  }, [labelTabForLeaf, unlabelTabForLeaf]);
 
   useEffect(() => {
     if (IS_DETACHED_WINDOW) return;
@@ -2628,6 +2705,9 @@ function App() {
                   // 살아 있던 세션에 재attach됐으면(#153/#160) 그 안의 tmux도 그대로다 — 복원용
                   // tmux attach 명령을 또 보내면 실행 중인 프로그램에 그 글자가 입력된다.
                   if (initAttachByLeaf.current[leafId] === sid) {
+                    // (#202) 이름은 잃지 않는다 — 그 세션이 나중에 끊기면 재접속 때 이 tmux로 돌아간다.
+                    const keep = initTmuxByLeaf.current[leafId];
+                    if (keep && !tmuxByLeaf.current[leafId]) tmuxByLeaf.current[leafId] = keep;
                     delete initTmuxByLeaf.current[leafId];
                   }
                   // 세션 복원 (#90): 활성 탭의 leaf만 즉시 재attach — 숨김 탭은 0크기라

@@ -39,6 +39,19 @@ export function emitTitleChange(info: TitleInfo): void {
   titleListeners.forEach((l) => l(info));
 }
 
+// --- tmux 화면 버스 (#202) — Terminal(SSH 탭 화면) → App(붙은 tmux 세션 기억). status는 tmux
+// 상태줄로 보이는 줄(바뀔 때만), left는 tmux를 떠났다는 표시(`[detached …]`/`[exited]`)를 봤다는 뜻. ---
+export type TmuxScreenInfo = { paneId: string; status?: string; left?: true };
+type TmuxScreenListener = (info: TmuxScreenInfo) => void;
+const tmuxScreenListeners = new Set<TmuxScreenListener>();
+export function onTmuxScreen(cb: TmuxScreenListener): () => void {
+  tmuxScreenListeners.add(cb);
+  return () => tmuxScreenListeners.delete(cb);
+}
+export function emitTmuxScreen(info: TmuxScreenInfo): void {
+  tmuxScreenListeners.forEach((l) => l(info));
+}
+
 // --- AI 에이전트 상태 버스 (#180, #187) — Terminal(화면 판정) → App(탭 표시·알림·에이전트 목록).
 // agent가 null이면 그 패널에 에이전트가 없다(끝났거나 패널이 닫힘). ---
 export type AgentStatusInfo = {
