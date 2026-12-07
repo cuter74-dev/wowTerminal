@@ -5,6 +5,8 @@
 export interface TerminalHandle {
   /** 최근 maxLines 줄의 화면/스크롤백 텍스트 (trim된 빈 줄 제거). */
   getRecentText: (maxLines?: number) => string;
+  /** 지금 보이는 화면 줄(위에서 아래로, 스크롤백 제외). 에이전트 메뉴·미리보기 읽기용(#203). */
+  getScreen?: () => string[];
   /** 텍스트를 그 세션에 입력으로 보냄 (예: AI 제안 명령). 개행은 호출자가 포함. */
   sendInput: (text: string) => void;
   /** 붙여넣기처럼 입력 — bracketed paste 모드면 감싸서 보내 셸이 Enter 전까지 여러 줄을

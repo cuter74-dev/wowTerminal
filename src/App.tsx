@@ -15,7 +15,11 @@ import {
 import { onAgentStatus, onCommandDone, onPaneNotice, onTitleChange, onTmuxScreen } from "./commandBus";
 import { matchTmuxSession, resolveTmuxSession } from "./tmuxScreen";
 import { AGENT_NAMES } from "./aiActivity";
-import { AgentPanel, type AgentRow, type PaneAgent } from "./components/AgentPanel";
+import { AgentPanel, rowKey, type AgentRow, type PaneAgent } from "./components/AgentPanel";
+import { AgentLaunchModal } from "./components/AgentLaunchModal";
+import { keyBytes, menuKeys, type AgentMenu, type MenuKey } from "./agentMenu";
+import { folderBase, launchLine, localLaunchInput, sessionNameFor, sshLaunchInput, type LaunchTask } from "./agentLaunch";
+import { dropServerHost, mergeServerScan, serverAgentKey, type RemotePane, type ServerAgent } from "./serverAgents";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { startUpdateChecks } from "./updates";
 import { connectInput } from "./hostStartup";
@@ -62,7 +66,7 @@ import { markAppTeardown } from "./terminalRegistry";
 import { SettingsModal } from "./components/SettingsModal";
 import { SplashScreen } from "./components/SplashScreen";
 import { LangDict, LangProvider, pickT, useT } from "./i18n";
-import { isMacOS, isMobile } from "./platform";
+import { currentPlatform, isMacOS, isMobile } from "./platform";
 import { armTraceRecording, stopTraceRecording, traceRecordingActive } from "./imeTraceRecorder";
 import { MobileKeyBar } from "./components/MobileKeyBar";
 import { MobileSheet } from "./components/MobileSheet";
@@ -117,6 +121,8 @@ const CURRENT_WINDOW_LABEL = (() => {
   }
 })();
 const IS_DETACHED_WINDOW = CURRENT_WINDOW_LABEL.startsWith("detached-");
+/** 서버 tmux 에이전트 읽기 켬/끔(#203). 기본 켬. */
+const SCAN_SERVERS_KEY = "wowterminal.agents.scanServers";
 // 편집기(CodeMirror)는 첫 파일 탭을 열 때 불러온다 — 시작 번들을 늘리지 않게(#166).
 const FileEditor = lazy(() =>
   import("./components/FileEditor").then((m) => ({ default: m.FileEditor })),
@@ -631,6 +637,10 @@ function App() {
   );
   // 접속 후 시작 명령을 이미 보낸 leaf (#191) — 재접속 때 다시 보내지 않는다.
   const startupSentByLeaf = useRef<Record<string, true>>({});
+  // (#203) 새 탭이 시작되면 보낼 것 — 서버 tmux 세션에 붙기, 에이전트 띄우기(서버 tmux 새 세션·로컬).
+  const pendingStartByLeaf = useRef<
+    Record<string, { attach: string } | { ssh: string; name: string } | { local: string }>
+  >({});
   // leaf id → attach할 기존 sessionId (분리 윈도우 부트스트랩).
   const [attachSessionByLeaf, setAttachSessionByLeaf] = useState<Record<string, string>>({});
   const [attachScreenByLeaf, setAttachScreenByLeaf] = useState<Record<string, string>>({});
@@ -1300,9 +1310,166 @@ function App() {
     return startUpdateChecks();
   }, []);
 
-  // 왼쪽 패널 에이전트 목록의 행(#187) — 탭 순서대로, 패널이 있는 것만.
+  // ---- 서버 tmux 에이전트 (#203) ----
+  // SSH 탭이 열린 호스트의 모든 tmux 패널을 앱 안 연결(파일 브라우저와 같은 연결)로 몇 초마다 읽어,
+  // 탭이 보여 주지 않는 패널의 에이전트도 목록에 올린다. 끄면 읽지 않는다.
+  const [scanServers, setScanServersState] = useState(() => {
+    try {
+      return localStorage.getItem(SCAN_SERVERS_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setScanServers = (v: boolean) => {
+    setScanServersState(v);
+    try {
+      localStorage.setItem(SCAN_SERVERS_KEY, v ? "1" : "0");
+    } catch {
+      /* 이번 실행에만 적용 */
+    }
+  };
+  const [serverAgents, setServerAgents] = useState<ReadonlyMap<string, ServerAgent>>(() => new Map());
+  const serverAgentsRef = useRef<ReadonlyMap<string, ServerAgent>>(serverAgents);
+  const commitServerAgents = (m: ReadonlyMap<string, ServerAgent>) => {
+    serverAgentsRef.current = m;
+    setServerAgents(m);
+  };
+  const [scanFailed, setScanFailed] = useState<readonly string[]>([]);
+  // 호스트별 마지막으로 본 tmux 세션 이름 전부 — 띄울 때 겹치지 않는 이름을 고른다.
+  const serverSessionsRef = useRef(new Map<string, Set<string>>());
+  const scanKick = useRef<(() => void) | null>(null);
+  const sshHostSig = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of tabs) for (const l of collectLeaves(t.root)) if (l.source.kind === "ssh") ids.add(l.source.hostId);
+    return [...ids].sort().join("\n");
+  }, [tabs]);
+  const scanCtx = useRef({ hostIds: [] as string[], hosts, leftMode });
+  scanCtx.current = { hostIds: sshHostSig ? sshHostSig.split("\n") : [], hosts, leftMode };
+  /** 이 패널을 보여 주는 탭이 있다(그 세션에 붙은 탭의 지금 패널) — 탭 행이 이미 있으니 서버 행은 뺀다. */
+  const tabShowsServerPane = (a: ServerAgent) =>
+    a.active &&
+    tabsRef.current.some((t) =>
+      collectLeaves(t.root).some(
+        (l) => l.source.kind === "ssh" && l.source.hostId === a.hostId && tmuxByLeaf.current[l.id] === a.session,
+      ),
+    );
+  const tabShowsRef = useRef(tabShowsServerPane);
+  tabShowsRef.current = tabShowsServerPane;
+  useEffect(() => {
+    // 목록이 보이는 데스크톱 메인 창에서만(모바일·분리 창은 에이전트 칸이 없다).
+    if (!scanServers || IS_DETACHED_WINDOW || isMobile) {
+      commitServerAgents(new Map());
+      setScanFailed([]);
+      return;
+    }
+    let stopped = false;
+    let running = false;
+    let again = false;
+    let timer = 0;
+    // 실패한 호스트는 점점 길게 쉰다(1분 → 5분 → 15분) — 비밀번호가 틀린 서버에 로그인을 거듭
+    // 시도하지 않게.
+    const failedAt = new Map<string, { at: number; n: number }>();
+    const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000];
+    const seen = new Set<string>();
+    const notify = (a: ServerAgent | undefined, kind: "finished" | "waiting") => {
+      if (!a || tabShowsRef.current(a)) return;
+      const host = scanCtx.current.hosts.find((h) => h.id === a.hostId);
+      const t = agentTextRef.current;
+      void (async () => {
+        if (!(await isPermissionGranted())) return;
+        sendNotification({
+          title: `${a.session} · ${host?.name || host?.host || "SSH"}`,
+          body: kind === "finished" ? t.aiDone : t.aiBlocked(AGENT_NAMES[a.agent]),
+        });
+      })();
+    };
+    const run = async () => {
+      window.clearTimeout(timer);
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
+      const { hostIds, hosts: hs } = scanCtx.current;
+      let cur = serverAgentsRef.current;
+      for (const h of new Set([...cur.values()].map((a) => a.hostId))) if (!hostIds.includes(h)) cur = dropServerHost(cur, h);
+      const failed: string[] = [];
+      for (const hostId of hostIds) {
+        const host = hs.find((x) => x.id === hostId);
+        if (!host) continue;
+        // 점프 호스트를 거치는 서버는 앱 안 연결로 갈 수 없다(파일 브라우저와 같음).
+        const f = failedAt.get(hostId);
+        if (host.proxy_jump || (f && Date.now() - f.at < BACKOFF[Math.min(f.n, BACKOFF.length) - 1])) {
+          failed.push(hostId);
+          cur = dropServerHost(cur, hostId);
+          continue;
+        }
+        try {
+          const panes = await invoke<RemotePane[]>("agent_host_scan", { hostId });
+          if (stopped) return;
+          failedAt.delete(hostId);
+          serverSessionsRef.current.set(hostId, new Set(panes.map((p) => p.session)));
+          const r = mergeServerScan(cur, hostId, panes, Date.now(), !seen.has(hostId));
+          seen.add(hostId);
+          cur = r.next;
+          if (!IS_DETACHED_WINDOW) for (const ev of r.events) notify(cur.get(ev.key), ev.kind);
+        } catch {
+          if (stopped) return;
+          failedAt.set(hostId, { at: Date.now(), n: (failedAt.get(hostId)?.n ?? 0) + 1 });
+          failed.push(hostId);
+          cur = dropServerHost(cur, hostId);
+        }
+      }
+      running = false;
+      if (stopped) return;
+      commitServerAgents(cur);
+      setScanFailed((p) => (p.join("\n") === failed.join("\n") ? p : failed));
+      const wait = again
+        ? 300
+        : document.visibilityState !== "visible"
+          ? 30_000
+          : scanCtx.current.leftMode === "agents"
+            ? 5000
+            : 15_000;
+      again = false;
+      timer = window.setTimeout(() => void run(), wait);
+    };
+    scanKick.current = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void run(), 900);
+    };
+    void run();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      scanKick.current = null;
+    };
+  }, [scanServers]);
+  // SSH 탭을 새로 열었거나 에이전트 칸을 열면 곧바로 다시 읽는다.
+  useEffect(() => {
+    scanKick.current?.();
+  }, [sshHostSig, leftMode]);
+
+  // 왼쪽 패널 에이전트 목록의 행(#187) — 탭 순서대로, 패널이 있는 것만. 그 뒤에 서버 tmux 행(#203).
   const agentRows: AgentRow[] = useMemo(() => {
     const rows: AgentRow[] = [];
+    for (const a of serverAgents.values()) {
+      if (tabShowsServerPane(a)) continue;
+      const key = serverAgentKey(a.hostId, a.pane);
+      rows.push({
+        agent: a.agent,
+        state: a.state,
+        since: a.since,
+        unseen: a.unseen,
+        key,
+        paneId: key,
+        tabId: "",
+        tabLabel: a.window === "0.0" ? a.session : `${a.session}:${a.window}`,
+        hostLabel: labelForHost(a.hostId),
+        active: false,
+        server: { hostId: a.hostId, pane: a.pane, session: a.session, window: a.window, lines: a.lines },
+      });
+    }
     if (agentPanes.size === 0) return rows;
     for (const tab of tabs) {
       for (const leaf of collectLeaves(tab.root)) {
@@ -1319,12 +1486,119 @@ function App() {
       }
     }
     return rows;
-  }, [tabs, agentPanes, activeTabId, labelForHost]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tmuxByLeaf는 ref, 서버 읽기마다 다시 계산된다
+  }, [tabs, agentPanes, activeTabId, labelForHost, serverAgents]);
   const agentWaiting = useMemo(() => agentRows.filter((r) => r.state === "blocked").length, [agentRows]);
   const jumpToAgent = (tabId: string, paneId: string) => {
     activateTerminalTab(tabId);
     focusPane(tabId, paneId);
     window.setTimeout(() => getTerminal(paneId)?.focus(), 0);
+  };
+
+  // ---- 에이전트 지휘판 동작 (#203) ----
+  const markServerSeen = (key: string) => {
+    const a = serverAgentsRef.current.get(key);
+    if (!a?.unseen) return;
+    const m = new Map(serverAgentsRef.current);
+    m.set(key, { ...a, unseen: false });
+    commitServerAgents(m);
+  };
+  /** 탭 터미널에 키를 하나씩 보낸다 — 한 덩어리로 보내면 프로그램이 한 입력으로 읽을 수 있다. */
+  const typeKeys = (paneId: string, keys: MenuKey[]) => {
+    const h = getTerminal(paneId);
+    if (!h) return;
+    keys.forEach((k, i) => window.setTimeout(() => h.sendInput(keyBytes(k)), i * 90));
+  };
+  const answerAgent = (row: AgentRow, menu: AgentMenu, index: number) => {
+    const keys = menuKeys(menu, index);
+    if (!keys.length) return;
+    if (row.server) {
+      markServerSeen(rowKey(row));
+      void invoke("agent_host_send", { hostId: row.server.hostId, pane: row.server.pane, keys, text: null })
+        .catch(() => {})
+        .finally(() => scanKick.current?.());
+      return;
+    }
+    typeKeys(row.paneId, keys);
+  };
+  /** 지시 보내기 — 붙여넣기(프로그램이 원하면 bracketed paste) 뒤 Enter를 따로. 답을 기다리는 행은
+   *  건너뛴다(입력한 글자가 메뉴 키로 읽힌다). */
+  const sendToAgents = (targets: AgentRow[], text: string) => {
+    let sent = 0;
+    let skipped = 0;
+    for (const r of targets) {
+      if (r.state === "blocked") {
+        skipped++;
+        continue;
+      }
+      if (r.server) {
+        markServerSeen(rowKey(r));
+        void invoke("agent_host_send", { hostId: r.server.hostId, pane: r.server.pane, keys: null, text }).catch(() => {});
+        sent++;
+        continue;
+      }
+      const h = getTerminal(r.paneId);
+      if (!h) {
+        skipped++;
+        continue;
+      }
+      // bracketed paste가 꺼져 있으면 줄바꿈이 줄마다 Enter가 되므로 한 줄로 보낸다.
+      if (h.bracketedPaste()) h.paste(text);
+      else h.sendInput(text.replace(/\s*[\r\n]+\s*/g, " "));
+      window.setTimeout(() => h.sendInput("\r"), 250);
+      sent++;
+    }
+    if (targets.some((r) => r.server)) scanKick.current?.();
+    return { sent, skipped };
+  };
+  /** 행 누르기 — 탭 행은 그 탭·창으로, 서버 행은 그 세션에 붙은 탭으로(없으면 새로 열어 붙는다). */
+  const jumpAgent = (row: AgentRow) => {
+    if (!row.server) {
+      jumpToAgent(row.tabId, row.paneId);
+      return;
+    }
+    const { hostId, pane, session } = row.server;
+    markServerSeen(rowKey(row));
+    // 그 패널을 세션의 지금 창·패널로 — 붙은 탭에 바로 그 패널이 보인다.
+    void invoke("agent_host_focus", { hostId, pane }).catch(() => {});
+    for (const t of tabsRef.current) {
+      for (const l of collectLeaves(t.root)) {
+        if (l.source.kind === "ssh" && l.source.hostId === hostId && tmuxByLeaf.current[l.id] === session) {
+          jumpToAgent(t.id, l.id);
+          return;
+        }
+      }
+    }
+    const tab = makeSshTab(hostId, `${session} · ${labelForHost(hostId)}`);
+    pendingStartByLeaf.current[tab.focusedPaneId] = { attach: session };
+    setTabs((p) => [...p, tab]);
+    activateTerminalTab(tab.id);
+  };
+  const [launchOpen, setLaunchOpen] = useState(false);
+  /** 에이전트 띄우기 — 작업마다 새 탭. 서버는 겹치지 않는 이름의 새 tmux 세션에서. */
+  const launchAgents = (tasks: LaunchTask[]) => {
+    setLaunchOpen(false);
+    const made: Tab[] = [];
+    const usedBy = new Map<string, Set<string>>();
+    for (const task of tasks) {
+      const used = usedBy.get(task.where) ?? new Set(serverSessionsRef.current.get(task.where) ?? []);
+      usedBy.set(task.where, used);
+      const name = sessionNameFor(task.folder, used);
+      used.add(name);
+      const line = launchLine(task, name);
+      if (task.where === "local") {
+        const tab = makeLocalTab(`${AGENT_NAMES[task.agent]} · ${folderBase(task.folder) || "~"}`);
+        pendingStartByLeaf.current[tab.focusedPaneId] = { local: localLaunchInput(line) };
+        made.push(tab);
+      } else {
+        const tab = makeSshTab(task.where, `${name} · ${labelForHost(task.where)}`);
+        pendingStartByLeaf.current[tab.focusedPaneId] = { ssh: sshLaunchInput(name, line), name };
+        made.push(tab);
+      }
+    }
+    if (made.length === 0) return;
+    setTabs((p) => [...p, ...made]);
+    activateTerminalTab(made[made.length - 1].id);
   };
 
   // 탭이 활성화되면 그 탭의 알림 배지를 지운다.
@@ -1761,6 +2035,17 @@ function App() {
       // 호스트 자동 attach보다 우선 — 사용자가 실제로 쓰던 세션이 더 구체적이다.
       // -d: 절전으로 죽은 옛 클라이언트를 분리(남겨두면 tmux가 그 폭에 맞춰 좁게 그린다).
       const known = src0?.kind === "ssh" ? tmuxByLeaf.current[leafId] : undefined;
+      // (#203) 에이전트 목록에서 연 탭 — 그 tmux 세션에 붙거나, 새 tmux 세션에서 에이전트를 띄운다.
+      const start = pendingStartByLeaf.current[leafId];
+      if (src0?.kind === "ssh" && start && !("local" in start)) {
+        delete pendingStartByLeaf.current[leafId];
+        startupSentByLeaf.current[leafId] = true;
+        const name = "attach" in start ? start.attach : start.name;
+        getTerminal(leafId)?.sendInput("attach" in start ? tmuxAttachInput(start.attach) : start.ssh);
+        tmuxByLeaf.current[leafId] = name;
+        labelTabForLeaf(leafId, name);
+        return true;
+      }
       if (src0 && src0.kind === "ssh" && known) {
         getTerminal(leafId)?.sendInput(tmuxAttachInput(known, true));
         return true;
@@ -2599,7 +2884,19 @@ function App() {
                   mode={leftMode}
                   onMode={setLeftMode}
                   servers={hostListEl}
-                  agents={<AgentPanel rows={agentRows} onJump={jumpToAgent} />}
+                  agents={
+                    <AgentPanel
+                      rows={agentRows}
+                      onJump={jumpAgent}
+                      screenOf={(r) => (r.server ? r.server.lines : (getTerminal(r.paneId)?.getScreen?.() ?? []))}
+                      onAnswer={answerAgent}
+                      onSend={sendToAgents}
+                      onLaunch={() => setLaunchOpen(true)}
+                      scanServers={scanServers}
+                      onScanServers={setScanServers}
+                      scanFailed={scanFailed.map((h) => labelForHost(h))}
+                    />
+                  }
                   agentCount={agentRows.length}
                   agentWaiting={agentWaiting}
                   files={
@@ -2702,6 +2999,12 @@ function App() {
                 termSettings={settings.terminal}
                 onSession={(leafId, sid) => {
                   sessionByLeaf.current[leafId] = sid;
+                  // (#203) 로컬에서 띄운 에이전트 — 새 셸에 실행 줄을 입력한다.
+                  const launch = pendingStartByLeaf.current[leafId];
+                  if (launch && "local" in launch) {
+                    delete pendingStartByLeaf.current[leafId];
+                    getTerminal(leafId)?.sendInput(launch.local);
+                  }
                   // 살아 있던 세션에 재attach됐으면(#153/#160) 그 안의 tmux도 그대로다 — 복원용
                   // tmux attach 명령을 또 보내면 실행 중인 프로그램에 그 글자가 입력된다.
                   if (initAttachByLeaf.current[leafId] === sid) {
@@ -2874,6 +3177,17 @@ function App() {
 
       {portForwardOpen && (
         <PortForwardModal hosts={hosts} onClose={() => setPortForwardOpen(false)} />
+      )}
+
+      {launchOpen && (
+        <AgentLaunchModal
+          hosts={hosts}
+          allowLocal={!isMobile && currentPlatform() !== "windows"}
+          defaultWhere={focusedLeaf ? (focusedLeaf.source.kind === "ssh" ? focusedLeaf.source.hostId : "local") : null}
+          defaultFolder={focusedLeaf ? (getTerminal(focusedLeaf.id)?.getCwd() ?? null) : null}
+          onLaunch={launchAgents}
+          onClose={() => setLaunchOpen(false)}
+        />
       )}
 
       {tmuxPickerOpen && focusedLeaf && (

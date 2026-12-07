@@ -1843,6 +1843,12 @@ export function Terminal({
           }
           return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
         },
+        getScreen: () => {
+          const b = term.buffer.active;
+          const lines: string[] = [];
+          for (let i = b.baseY; i < b.baseY + term.rows; i++) lines.push(b.getLine(i)?.translateToString(true) ?? "");
+          return lines;
+        },
         sendInput: (text) => {
           if (!sessionId) return;
           void invoke(cmds.writeCmd, {

@@ -8,9 +8,13 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 ## [Unreleased]
 
 ### Added
+- **Answer and instruct AI agents from the Agents list.** An agent waiting on a permission prompt or a question shows the question and its options right in the list; click one to answer without switching tabs. Expand any agent to see the last lines of its screen and send it an instruction, or tick several agents and send them the same instruction at once (agents waiting on a question are skipped, since typed text would be read as menu keys). (#203)
+- **Agents in tmux sessions on your servers show up too.** For servers with an open SSH tab, the app reads every tmux pane over the same connection the file browser uses and lists the agents no tab is showing, marked "tmux". You can answer and instruct them from the list, get a notification when one starts waiting or finishes, and click one to open a tab attached to that session. Turn it off at the bottom of the list. Servers reached through a jump host, or whose password isn't saved, are listed as not readable. (#203)
+- **Launch agents.** "Launch agents" in the Agents list opens a dialog: one or more tasks, each with a place (this computer or a saved server), folder, agent (Claude Code, Codex, Gemini CLI), command and first instruction. Each task opens a new tab; on a server it starts in a new tmux session (never typed into an existing one), so it keeps working when you disconnect. Optionally each task gets its own git worktree next to the folder on a new branch. (#203)
 - **SSH tabs remember the tmux session you are in, however you got there.** Typing `tmux attach` yourself, using an alias, or switching sessions inside tmux now works like picking a session with ⌘⇧K: when the connection drops and you press Enter to reconnect, or when the app restarts, the tab goes back into that session. The name is read from tmux's status line and checked against the server's session list; detaching, or the session ending, makes the tab forget it. (#202)
 
 ### Fixed
+- **Claude Code sessions with a name are recognised as agents.** A named session shows its name in the input box border, and such sessions were missing from the Agents list and tab markers. (#203)
 - **A remembered tmux session is kept after a restart that reconnects to a still-running SSH session.** The next reconnect after such a restart used to open a plain shell instead of going back into tmux. (#202)
 
 ## [0.22.4] — 2026-12-03

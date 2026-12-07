@@ -44,7 +44,11 @@ or waiting for you (**?**) — locally, over SSH and inside tmux — with a desk
     agent in another tab starts waiting. It reads the agent's screen, so it works locally,
     over SSH and inside tmux with nothing to set up.
   - An **Agents** list in the left panel shows every agent in your tabs as waiting / finished /
-    working / idle and for how long; click one to jump to its tab.
+    working / idle and for how long; click one to jump to its tab. Answer an agent's question
+    or send it an instruction right from the list, or send one instruction to several agents.
+  - Agents running in tmux sessions on your servers appear in the list too, even with no tab
+    attached, and **Launch agents** starts several at once, each in its own tab (on a server, in a
+    new tmux session, optionally in its own git worktree).
   - Shift+Enter inserts a newline in agent prompts, and ⌘V with an image in an SSH tab uploads
     it to the server and types its path.
 
