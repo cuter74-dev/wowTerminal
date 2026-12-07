@@ -50,7 +50,8 @@ export function looksWorking(lines: string[]): boolean {
 // 선택된 메뉴 항목 — 줄 앞의 상자 테두리(│)는 건너뛴다(Gemini는 확인 창을 상자 안에 그린다).
 const MENU_RE = /^\s*(?:│\s*)?([❯›●])\s*\d+\.\s+\S/u;
 const HINT_RE = /\b(?:esc to (?:cancel|exit|skip)|enter to (?:select|confirm)|esc skip)\b|\(esc\)/i;
-const RULE_RE = /^─{10,}\s*$/;
+// 입력 상자 테두리. 이름을 붙인 세션은 위 테두리 오른쪽에 이름이 들어간다(`──── 서버 관리 ─`, #203 실측).
+const RULE_RE = /^─{10,}(?:\s.*)?$/;
 const CLAUDE_INPUT_RE = /^❯(?:\s|$)/;
 const CODEX_INPUT_RE = /^›\s(?!\s*\d+\.\s)/;
 const GEMINI_INPUT_RE = /Type your message or @path\/to\/file|^\s*(?:│\s*)?>\s/;

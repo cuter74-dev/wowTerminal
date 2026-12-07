@@ -12,6 +12,8 @@ const screen = (name: string) =>
 describe("scanAgent — 실제 화면 (#187)", () => {
   it.each<[string, AgentScan | null]>([
     ["claude-idle", { agent: "claude", state: "idle" }],
+    // 이름 붙인 세션 — 입력 상자 위 테두리에 이름이 들어간다(#203, 실제 서버에서 놓치던 꼴).
+    ["claude-idle-named", { agent: "claude", state: "idle" }],
     ["claude-working", { agent: "claude", state: "working" }],
     ["claude-blocked", { agent: "claude", state: "blocked" }],
     // 폴더 신뢰 확인 — 번호 없는 메뉴(#188).
