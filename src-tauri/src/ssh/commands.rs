@@ -778,6 +778,116 @@ pub async fn sftp_list(
     Ok(Listing { cwd, entries })
 }
 
+/// (#203) 서버 tmux 에이전트용 앱 안 연결을 보장한다 — 파일 브라우저와 같은 연결을 함께 쓴다.
+/// 비밀번호를 물어야 하는 호스트(저장 안 됨)는 auth 오류 — 프런트가 그 호스트를 건너뛴다.
+async fn agent_side_connect(host_id: &str, state: &State<'_, SshState>) -> Result<(), String> {
+    let host = state.store.get(host_id).map_err(|e| e.to_string())?;
+    let auth = resolve_auth(
+        &host.auth,
+        state.secrets.as_deref(),
+        None,
+        &host.host,
+        host.port,
+        &host.user,
+    )
+    .map_err(|e| e.to_string())?;
+    state
+        .sftp
+        .connect(&host, auth)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 앱 안 연결에서 명령을 실행한다. 실패하면(연결 없음, 잠자기·네트워크 변경으로 죽은 연결) 연결을
+/// 확인해 다시 만들고 한 번 더 해 본다 — `connect`가 죽은 연결을 버리고 새로 연다(#183).
+async fn agent_exec(
+    host_id: &str,
+    cmd: &str,
+    stdin: Option<&[u8]>,
+    timeout: std::time::Duration,
+    state: &State<'_, SshState>,
+) -> Result<String, String> {
+    const MAX: usize = 4 << 20;
+    match state.sftp.exec(host_id, cmd, stdin, timeout, MAX).await {
+        Ok(out) => Ok(out),
+        Err(_) => {
+            agent_side_connect(host_id, state).await?;
+            state
+                .sftp
+                .exec(host_id, cmd, stdin, timeout, MAX)
+                .await
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// (#203) 서버의 모든 tmux 패널과 보이는 화면. tmux가 없거나 서버가 없으면 빈 목록.
+#[tauri::command]
+pub async fn agent_host_scan(
+    host_id: String,
+    state: State<'_, SshState>,
+) -> Result<Vec<super::agents::RemotePane>, String> {
+    let out = agent_exec(
+        &host_id,
+        super::agents::SCAN_SCRIPT,
+        None,
+        std::time::Duration::from_secs(8),
+        &state,
+    )
+    .await?;
+    Ok(super::agents::parse_scan(&out))
+}
+
+/// (#203) 서버 tmux 패널에 메뉴 키(숫자·화살표·Enter·Esc)를 보내거나, 글을 붙여넣고 Enter를 보낸다.
+#[tauri::command]
+pub async fn agent_host_send(
+    host_id: String,
+    pane: String,
+    keys: Option<Vec<String>>,
+    text: Option<String>,
+    state: State<'_, SshState>,
+) -> Result<(), String> {
+    let (cmd, stdin) = match (keys, text) {
+        (_, Some(text)) => {
+            if text.is_empty() || text.len() > 64 * 1024 {
+                return Err("text is empty or too long".into());
+            }
+            (super::agents::paste_script(&pane), Some(text.into_bytes()))
+        }
+        (Some(keys), None) => (super::agents::keys_script(&pane, &keys), None),
+        (None, None) => (None, None),
+    };
+    let cmd = cmd.ok_or_else(|| "invalid pane or keys".to_string())?;
+    agent_exec(
+        &host_id,
+        &cmd,
+        stdin.as_deref(),
+        std::time::Duration::from_secs(6),
+        &state,
+    )
+    .await?;
+    Ok(())
+}
+
+/// (#203) 그 패널을 세션의 지금 창·패널로 만든다 — 탭으로 그 세션에 붙으면 이 패널이 보인다.
+#[tauri::command]
+pub async fn agent_host_focus(
+    host_id: String,
+    pane: String,
+    state: State<'_, SshState>,
+) -> Result<(), String> {
+    let cmd = super::agents::focus_script(&pane).ok_or_else(|| "invalid pane".to_string())?;
+    agent_exec(
+        &host_id,
+        &cmd,
+        None,
+        std::time::Duration::from_secs(4),
+        &state,
+    )
+    .await?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sftp_disconnect(host_id: String, state: State<'_, SshState>) -> Result<(), String> {
     state.sftp.disconnect(&host_id).await;

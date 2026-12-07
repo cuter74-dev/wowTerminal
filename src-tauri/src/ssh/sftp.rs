@@ -248,6 +248,55 @@ impl SftpManager {
         self.conns.lock().await.remove(host_id);
     }
 
+    /// 같은 앱 안 연결에 exec 채널을 열어 고정 명령을 실행한다(#203 서버 tmux 에이전트).
+    /// stdin이 있으면 보내고 닫는다. stdout을 `max` 바이트까지 모아 돌려준다(넘으면 자른다).
+    /// 연결이 없거나 닫혔으면 NotFound — 호출자가 다시 연결한다.
+    pub async fn exec(
+        &self,
+        host_id: &str,
+        cmd: &str,
+        stdin: Option<&[u8]>,
+        timeout: std::time::Duration,
+        max: usize,
+    ) -> Result<String, SshError> {
+        let conn = self.conn(host_id).await?;
+        let fut = async {
+            let mut ch = conn
+                .handle
+                .channel_open_session()
+                .await
+                .map_err(|e| SshError::Channel(e.to_string()))?;
+            ch.exec(true, cmd.as_bytes())
+                .await
+                .map_err(|e| SshError::Channel(e.to_string()))?;
+            if let Some(data) = stdin {
+                ch.data(data)
+                    .await
+                    .map_err(|e| SshError::Channel(e.to_string()))?;
+            }
+            ch.eof()
+                .await
+                .map_err(|e| SshError::Channel(e.to_string()))?;
+            let mut out: Vec<u8> = Vec::new();
+            while let Some(msg) = ch.wait().await {
+                match msg {
+                    russh::ChannelMsg::Data { ref data } => {
+                        let room = max.saturating_sub(out.len());
+                        out.extend_from_slice(&data[..data.len().min(room)]);
+                    }
+                    russh::ChannelMsg::Eof | russh::ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            Ok::<_, SshError>(String::from_utf8_lossy(&out).to_string())
+        };
+        match tokio::time::timeout(timeout, fut).await {
+            Ok(Ok(s)) => Ok(s),
+            Ok(Err(e)) => Err(self.closed_to_not_found(host_id, e.to_string()).await),
+            Err(_) => Err(SshError::Channel("timed out".into())),
+        }
+    }
+
     /// 요청 실패가 연결이 닫혀서였으면 연결을 버리고 "session not found"로 바꾼다(#183).
     async fn closed_to_not_found(&self, host_id: &str, msg: String) -> SshError {
         if is_closed_error(&msg) {

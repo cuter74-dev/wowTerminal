@@ -5,6 +5,7 @@
 //! - 활성 세션 관리 — [`manager::SshManager`]
 //! - 자세한 설계는 `docs/design/ssh-manager.md` 참고.
 
+pub mod agents;
 pub mod commands;
 pub mod files;
 pub mod groups;
