@@ -15,6 +15,8 @@ pub mod proto;
 #[cfg(unix)]
 pub mod client;
 #[cfg(unix)]
+pub mod login;
+#[cfg(unix)]
 pub mod server;
 
 /// 프로토콜 버전. **append-only로만 올린다** — 앱이 업데이트돼도 구버전 데몬이 살아있는 채

@@ -329,6 +329,7 @@ pub fn run() {
             pty::commands::pty_spawn,
             pty::commands::session_history,
             pty::commands::daemon_live_sessions,
+            pty::commands::daemon_replaced_stale,
             pty::commands::pty_write,
             pty::commands::pty_resize,
             pty::commands::pty_kill,

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::net::UnixStream;
@@ -28,6 +28,9 @@ pub struct DaemonClient {
     protocol: AtomicU32,
     /// 소켓 상대(데몬) 프로세스 id. 종료 요청을 모르는 구버전 데몬을 교체할 때 쓴다.
     peer_pid: Option<i32>,
+    /// 로그아웃 전에 뜬 데몬을 정리하고 새로 띄운 연결인가(#205). 복원 탭이 다시 붙지 못한
+    /// 까닭을 안내하는 데 쓴다.
+    replaced_stale: AtomicBool,
 }
 
 impl DaemonClient {
@@ -106,6 +109,7 @@ impl DaemonClient {
             next_id: AtomicU64::new(1),
             protocol: AtomicU32::new(0),
             peer_pid,
+            replaced_stale: AtomicBool::new(false),
         }
     }
 
@@ -135,6 +139,11 @@ impl DaemonClient {
     pub fn protocol(&self) -> u32 {
         self.protocol.load(Ordering::Relaxed)
     }
+
+    /// 로그아웃 전에 뜬 데몬을 정리하고 새로 띄운 연결인가(#205).
+    pub fn replaced_stale(&self) -> bool {
+        self.replaced_stale.load(Ordering::Relaxed)
+    }
 }
 
 impl DaemonClient {
@@ -146,8 +155,40 @@ impl DaemonClient {
     /// 세션(실행 중인 로컬 셸)을 지키는 게 데몬의 존재 이유이고, 새 기능은 그 세션들이 끝난 뒤 켜진다.
     /// 교체 중 무엇이든 실패하면 그 자리에 있는 데몬에 붙는다(무회귀).
     pub async fn connect_current(exe: &Path, socket: &Path, events: EventSink) -> Option<Self> {
+        Self::connect_current_with(exe, socket, events, super::login::is_stale).await
+    }
+
+    /// `connect_current`에서 옛 로그인 판정(`stale`)만 바꿔 끼울 수 있게 한 것(시험용).
+    pub(crate) async fn connect_current_with(
+        exe: &Path,
+        socket: &Path,
+        events: EventSink,
+        stale: fn(Option<i32>) -> bool,
+    ) -> Option<Self> {
         let c = Self::connect_or_spawn(exe, socket, events.clone()).await?;
         c.hello().await.ok()?;
+        // #205: 로그아웃 전에 뜬 데몬의 셸은 사용자 이름 조회 · DNS가 안 된다. 세션이 남아 있어도
+        // 쓰지 않는다 — 로그아웃이 원래 했어야 할 일(그 세션들을 끝냄)을 대신 하고 새로 띄운다.
+        if stale(c.peer_pid) {
+            eprintln!("[daemon] daemon was started before this login — retiring it (#205)");
+            let shut = c.protocol() >= 2
+                && matches!(c.call(Req::Shutdown).await, Ok(serde_json::Value::Bool(true)));
+            let retired =
+                shut || c.peer_pid.is_some_and(|pid| terminate_if_our_daemon(pid, socket));
+            if !retired {
+                // 끄지 못했다(우리 데몬인지 확인 못 함 등). 옛 데몬은 쓰지 않고 인프로세스로 간다.
+                eprintln!("[daemon] could not retire the stale daemon — using in-process sessions");
+                return None;
+            }
+            drop(c);
+            let fresh = Self::respawn(exe, socket, events).await?;
+            fresh.replaced_stale.store(true, Ordering::Relaxed);
+            eprintln!(
+                "[daemon] replaced a daemon from an earlier login (now protocol {})",
+                fresh.protocol()
+            );
+            return Some(fresh);
+        }
         if c.protocol() >= super::PROTOCOL_VERSION {
             return Some(c);
         }
@@ -171,7 +212,13 @@ impl DaemonClient {
             return Some(c);
         }
         drop(c);
-        // 옛 데몬이 소켓을 놓을 때까지 기다린 뒤(최대 ~3초) 새로 띄운다.
+        let fresh = Self::respawn(exe, socket, events).await?;
+        eprintln!("[daemon] replaced an idle older daemon (now protocol {})", fresh.protocol());
+        Some(fresh)
+    }
+
+    /// 옛 데몬이 소켓을 놓을 때까지 기다린 뒤(최대 ~3초) 새로 띄워 붙는다.
+    async fn respawn(exe: &Path, socket: &Path, events: EventSink) -> Option<Self> {
         for _ in 0..60 {
             if UnixStream::connect(socket).await.is_err() {
                 break;
@@ -180,7 +227,6 @@ impl DaemonClient {
         }
         let fresh = Self::connect_or_spawn(exe, socket, events).await?;
         fresh.hello().await.ok()?;
-        eprintln!("[daemon] replaced an idle older daemon (now protocol {})", fresh.protocol());
         Some(fresh)
     }
 }
@@ -311,5 +357,126 @@ mod retire_e2e {
         let _ = c.call(Req::PtyKill { session_id: sid.as_str().unwrap().into() }).await;
         let _ = v1.kill();
         let _ = v1.wait();
+    }
+}
+
+/// 로그아웃 전에 뜬 데몬(#205). 옛 로그인 판정은 바꿔 끼워 시험한다(`connect_current_with`).
+#[cfg(test)]
+mod stale_login {
+    use super::*;
+
+    fn sink() -> EventSink {
+        Arc::new(|_| {})
+    }
+
+    /// 옛 데몬으로 판정돼도, 세션이 있어 종료를 거절하고 소켓 상대가 우리 데몬 명령줄이 아니면
+    /// 절대 끄지 않는다 — 그 데몬은 쓰지 않고 인프로세스로 간다(None). 데몬은 그대로 산다.
+    #[tokio::test]
+    async fn stale_peer_that_is_not_our_daemon_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let s2 = sock.clone();
+        // 이 시험 프로세스 안에서 도는 데몬 — 소켓 상대 pid는 시험 프로세스라 명령줄에 --daemon이 없다.
+        tokio::spawn(async move {
+            let _ = super::super::server::run(&s2).await;
+        });
+        for _ in 0..100 {
+            if UnixStream::connect(&sock).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let pre = DaemonClient::connect_or_spawn(Path::new("/usr/bin/true"), &sock, sink())
+            .await
+            .unwrap();
+        pre.hello().await.unwrap();
+        let sid = pre
+            .call(Req::PtySpawn {
+                program: Some("/bin/sh".into()),
+                cols: Some(80),
+                rows: Some(24),
+                cwd: None,
+                attach: None,
+            })
+            .await
+            .unwrap();
+        let got =
+            DaemonClient::connect_current_with(Path::new("/usr/bin/true"), &sock, sink(), |_| true)
+                .await;
+        assert!(got.is_none(), "끄지 못한 옛 데몬은 쓰지 않는다");
+        // 데몬과 세션은 그대로 있다.
+        let live = pre.call(Req::ListSessions).await.unwrap();
+        assert!(live.as_array().unwrap().contains(&sid), "세션은 살아 있어야 한다");
+        let _ = pre.call(Req::PtyKill { session_id: sid.as_str().unwrap().into() }).await;
+    }
+
+    /// 지금 로그인의 데몬은 그대로 쓴다(판정 false) — 교체 표시도 없다.
+    #[tokio::test]
+    async fn current_login_daemon_is_used_as_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let s2 = sock.clone();
+        tokio::spawn(async move {
+            let _ = super::super::server::run(&s2).await;
+        });
+        for _ in 0..100 {
+            if UnixStream::connect(&sock).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let c =
+            DaemonClient::connect_current_with(Path::new("/usr/bin/true"), &sock, sink(), |_| false)
+                .await
+                .expect("connect");
+        assert_eq!(c.protocol(), super::super::PROTOCOL_VERSION);
+        assert!(!c.replaced_stale());
+    }
+
+    /// 실제 바이너리로: 세션이 남은 옛 데몬을 끄고 새 데몬을 띄운다 — 기본 무시.
+    /// `WT_TEST_V2_EXE=<target/debug/wowterminal> cargo test --lib stale_login -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn stale_daemon_with_sessions_is_replaced() {
+        let exe = PathBuf::from(std::env::var("WT_TEST_V2_EXE").expect("WT_TEST_V2_EXE"));
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("d.sock");
+        let pre = DaemonClient::connect_or_spawn(&exe, &sock, sink()).await.expect("first daemon");
+        pre.hello().await.unwrap();
+        let old_pid = pre.peer_pid.expect("peer pid");
+        let sid = pre
+            .call(Req::PtySpawn {
+                program: Some("/bin/sh".into()),
+                cols: Some(80),
+                rows: Some(24),
+                cwd: None,
+                attach: None,
+            })
+            .await
+            .unwrap();
+        let c = DaemonClient::connect_current_with(&exe, &sock, sink(), |_| true)
+            .await
+            .expect("fresh daemon");
+        assert!(c.replaced_stale(), "교체 표시");
+        assert_ne!(c.peer_pid, Some(old_pid), "새 데몬이어야 한다");
+        // 시험에서는 옛 데몬이 이 프로세스의 자식이라 끝나도 좀비로 남는다 — 회수해서 끝났는지 본다
+        // (실제 앱에서는 옛 데몬의 부모가 launchd다).
+        let mut ended = false;
+        for _ in 0..40 {
+            let mut st = 0;
+            if unsafe { libc::waitpid(old_pid, &mut st, libc::WNOHANG) } == old_pid {
+                ended = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(ended, "옛 데몬은 끝나야 한다");
+        let live = c.call(Req::ListSessions).await.unwrap();
+        assert!(!live.as_array().unwrap().contains(&sid), "옛 세션은 새 데몬에 없다");
+        // 새 데몬은 세션이 없으니 종료 요청으로 정리.
+        assert_eq!(
+            c.call(Req::Shutdown).await.unwrap(),
+            serde_json::Value::Bool(true)
+        );
     }
 }

@@ -252,6 +252,18 @@ pub async fn daemon_live_sessions(state: State<'_, PtyState>) -> Result<Vec<Stri
     Ok(Vec::new())
 }
 
+/// 로그아웃 전에 뜬 데몬을 정리하고 새로 띄웠는가 (#205). 복원 탭이 옛 세션에 다시 붙지 못했을 때
+/// 그 까닭을 한 줄 안내하는 데 쓴다. 데몬이 없으면 false.
+#[tauri::command]
+pub fn daemon_replaced_stale(state: State<'_, PtyState>) -> bool {
+    #[cfg(unix)]
+    if let Some(d) = &state.daemon {
+        return d.replaced_stale();
+    }
+    let _ = &state;
+    false
+}
+
 
 
 /// 로컬 머신의 tmux 세션 목록 (#89). 로그인 셸을 거쳐 실행해 Homebrew 등 PATH를 잡는다.
