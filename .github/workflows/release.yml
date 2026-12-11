@@ -23,6 +23,8 @@ jobs:
     outputs:
       release_id: ${{ steps.create.outputs.id }}
     steps:
+      # 릴리스 설명에 CHANGELOG.md의 그 버전 절을 넣으려고 받는다(scripts/release-notes.sh).
+      - uses: actions/checkout@v4
       - name: Create or reuse the draft release
         id: create
         env:
@@ -33,11 +35,16 @@ jobs:
           set -e
           id=$(gh api "repos/$REPO/releases" --paginate --jq ".[] | select(.tag_name==\"$TAG\") | .id" | head -1)
           if [ -z "$id" ]; then
+            # 설명 = CHANGELOG의 이 버전 절 + 설치 안내. 절이 없으면(옮기기 전에 태그를 민 경우) 설치 안내만.
+            if ! body=$(bash scripts/release-notes.sh "$TAG"); then
+              echo "::warning::CHANGELOG.md has no section for $TAG — release notes carry only the install text"
+              body=$'Download the installer for your platform from the assets below.\n\n- macOS: signed with Developer ID and notarized — opens normally.\n- Windows: unsigned, SmartScreen may warn → More info → Run anyway.'
+            fi
             id=$(gh api -X POST "repos/$REPO/releases" \
               -f tag_name="$TAG" \
               -f name="wowTerminal $TAG" \
               -F draft=true -F prerelease=false \
-              -f body=$'Download the installer for your platform from the assets below.\n\n- macOS: signed with Developer ID and notarized — opens normally.\n- Windows: unsigned, SmartScreen may warn → More info → Run anyway.' \
+              -f body="$body" \
               --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
