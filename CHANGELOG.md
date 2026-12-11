@@ -14,6 +14,7 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 - **SSH tabs remember the tmux session you are in, however you got there.** Typing `tmux attach` yourself, using an alias, or switching sessions inside tmux now works like picking a session with ⌘⇧K: when the connection drops and you press Enter to reconnect, or when the app restarts, the tab goes back into that session. The name is read from tmux's status line and checked against the server's session list; detaching, or the session ending, makes the tab forget it. (#202)
 
 ### Fixed
+- **Terminals work again after logging out and back in on macOS.** The session daemon kept running across a logout, and every shell it owned or started afterwards was left in the old login: it could not look up the user name (`whoami` printed `501`) or resolve host names, so the internet and SSH by name failed, and reopening the app did not help. The app now notices a daemon that was started before the current login, ends it the way the logout should have, starts a fresh one, and restored tabs say why they were opened anew. Tmux sessions are reattached as before. (#205)
 - **Claude Code sessions with a name are recognised as agents.** A named session shows its name in the input box border, and such sessions were missing from the Agents list and tab markers. (#203)
 - **A remembered tmux session is kept after a restart that reconnects to a still-running SSH session.** The next reconnect after such a restart used to open a plain shell instead of going back into tmux. (#202)
 
