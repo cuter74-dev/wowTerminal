@@ -7,6 +7,8 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-11
+
 ### Added
 - **Answer and instruct AI agents from the Agents list.** An agent waiting on a permission prompt or a question shows the question and its options right in the list; click one to answer without switching tabs. Expand any agent to see the last lines of its screen and send it an instruction, or tick several agents and send them the same instruction at once (agents waiting on a question are skipped, since typed text would be read as menu keys). (#203)
 - **Agents in tmux sessions on your servers show up too.** For servers with an open SSH tab, the app reads every tmux pane over the same connection the file browser uses and lists the agents no tab is showing, marked "tmux". You can answer and instruct them from the list, get a notification when one starts waiting or finishes, and click one to open a tab attached to that session. Turn it off at the bottom of the list. Servers reached through a jump host, or whose password isn't saved, are listed as not readable. (#203)
@@ -719,7 +721,8 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ---
 
-[Unreleased]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.4...HEAD
+[Unreleased]: https://github.com/cuter74-dev/wowTerminal/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.4...v0.23.0
 [0.22.4]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.3...v0.22.4
 [0.22.3]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.2...v0.22.3
 [0.22.2]: https://github.com/cuter74-dev/wowTerminal/compare/v0.22.1...v0.22.2

@@ -7,11 +7,24 @@ daemon, detached windows, local tabs) don't go here. Full change history: `CHANG
 
 | App version | Play versionCode | App Store version (build) |
 |---|---|---|
+| 0.23.0 | 23000 | 1.0.26 (0.23.0.23000) |
 | 0.22.4 | 22004 | 1.0.25 (0.22.4.22004) |
 | 0.22.3 | 22003 | 1.0.24 (0.22.3.22003) |
 | 0.22.2 | 22002 | 1.0.23 (0.22.2.22002) |
 | 0.22.1 | 22001 | 1.0.22 (0.22.1.22001) |
 | 0.22.0 | 22000 | 1.0.21 |
+
+## 0.23.0 — 2026-12-11
+
+**en-US (Play, App Store)**
+```
+- SSH tabs remember the tmux session you are in, however you got there: attaching by hand, using an alias, or switching sessions inside tmux. Press Enter to reconnect after a dropped connection and the tab goes back into that session.
+```
+
+**ko-KR (Play)**
+```
+- SSH 탭이 지금 들어가 있는 tmux 세션을 기억합니다. 직접 붙었거나, 별칭을 썼거나, tmux 안에서 세션을 바꿨어도 연결이 끊긴 뒤 Enter로 다시 연결하면 그 세션으로 돌아갑니다.
+```
 
 ## 0.22.4 — 2026-12-03
 
