@@ -64,6 +64,7 @@ const STR: LangDict<{
     reconnecting: string;
     linkMismatch: (url: string) => string;
     traceRecording: string;
+    staleLogin: string;
   }
 > = {
   en: {
@@ -86,6 +87,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[reconnecting…]\x1b[0m",
     linkMismatch: (url) => `This link's text does not match where it goes. Open it?\n\n${url}`,
     traceRecording: "\x1b[33m[Recording input trace — everything typed in this tab is saved to a file. Do not type passwords. Stop from the command palette.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[This session was started before you logged out, so it could not be resumed — opened a new one]\x1b[0m\r\n",
   },
   ko: {
     sessionHandover: "\r\n\x1b[36m[세션 인계됨 — 새 창에서 계속]\x1b[0m",
@@ -107,6 +109,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[다시 연결하는 중…]\x1b[0m",
     linkMismatch: (url) => `링크에 표시된 텍스트와 실제 주소가 다릅니다. 열까요?\n\n${url}`,
     traceRecording: "\x1b[33m[입력 트레이스 녹화 중 — 이 탭에 입력하는 모든 내용이 파일로 저장됩니다. 비밀번호를 입력하지 마세요. 명령 팔레트에서 중지합니다.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[로그아웃 전에 시작된 세션이라 이어 붙이지 못하고 새로 열었습니다]\x1b[0m\r\n",
   },
   es: {
     sessionHandover: "\r\n\x1b[36m[sesión transferida — continúa en la nueva ventana]\x1b[0m",
@@ -128,6 +131,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[reconectando…]\x1b[0m",
     linkMismatch: (url) => `El texto de este enlace no coincide con su destino. ¿Abrirlo?\n\n${url}`,
     traceRecording: "\x1b[33m[Grabando traza de entrada: todo lo que escribas en esta pestaña se guarda en un archivo. No escribas contraseñas. Detenla desde la paleta de comandos.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Esta sesión se inició antes de cerrar la sesión, así que no se pudo retomar; se abrió una nueva]\x1b[0m\r\n",
   },
   zh: {
     sessionHandover: "\r\n\x1b[36m[会话已交接 — 在新窗口中继续]\x1b[0m",
@@ -149,6 +153,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[正在重新连接…]\x1b[0m",
     linkMismatch: (url) => `此链接显示的文字与实际地址不一致。要打开吗？\n\n${url}`,
     traceRecording: "\x1b[33m[正在录制输入轨迹 — 在此标签页输入的所有内容都会保存到文件。请勿输入密码。在命令面板中停止。]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[此会话在注销之前启动，无法接续——已新开一个]\x1b[0m\r\n",
   },
   ja: {
     sessionHandover: "\r\n\x1b[36m[セッションを引き継ぎました — 新しいウィンドウで続行]\x1b[0m",
@@ -170,6 +175,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[再接続中…]\x1b[0m",
     linkMismatch: (url) => `このリンクの表示テキストと実際の宛先が一致しません。開きますか？\n\n${url}`,
     traceRecording: "\x1b[33m[入力トレースを記録中 — このタブで入力した内容はすべてファイルに保存されます。パスワードは入力しないでください。コマンドパレットから停止します。]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[ログアウト前に始まったセッションのため再接続できず、新しく開きました]\x1b[0m\r\n",
   },
   ru: {
     sessionHandover: "\r\n\x1b[36m[сессия передана — продолжите в новом окне]\x1b[0m",
@@ -191,6 +197,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[переподключение…]\x1b[0m",
     linkMismatch: (url) => `Текст ссылки не совпадает с её адресом. Открыть?\n\n${url}`,
     traceRecording: "\x1b[33m[Идёт запись трассы ввода — всё, что вы вводите в этой вкладке, сохраняется в файл. Не вводите пароли. Остановите через палитру команд.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Сеанс был запущен до выхода из системы, поэтому его нельзя продолжить — открыт новый]\x1b[0m\r\n",
   },
   fr: {
     sessionHandover: "\r\n\x1b[36m[session transférée — continuez dans la nouvelle fenêtre]\x1b[0m",
@@ -212,6 +219,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[reconnexion…]\x1b[0m",
     linkMismatch: (url) => `Le texte de ce lien ne correspond pas à sa destination. L'ouvrir ?\n\n${url}`,
     traceRecording: "\x1b[33m[Enregistrement de la trace de saisie — tout ce qui est tapé dans cet onglet est enregistré dans un fichier. Ne tapez pas de mot de passe. Arrêtez depuis la palette de commandes.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Cette session a démarré avant votre déconnexion : impossible de la reprendre, une nouvelle a été ouverte]\x1b[0m\r\n",
   },
   de: {
     sessionHandover: "\r\n\x1b[36m[Sitzung übergeben — im neuen Fenster fortfahren]\x1b[0m",
@@ -233,6 +241,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[verbinde erneut…]\x1b[0m",
     linkMismatch: (url) => `Der Text dieses Links stimmt nicht mit seinem Ziel überein. Öffnen?\n\n${url}`,
     traceRecording: "\x1b[33m[Eingabe-Trace wird aufgezeichnet — alles, was in diesem Tab eingegeben wird, wird in einer Datei gespeichert. Keine Passwörter eingeben. Über die Befehlspalette beenden.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Diese Sitzung wurde vor dem Abmelden gestartet und kann nicht fortgesetzt werden – eine neue wurde geöffnet]\x1b[0m\r\n",
   },
   vi: {
     sessionHandover: "\r\n\x1b[36m[phiên đã được bàn giao — tiếp tục trong cửa sổ mới]\x1b[0m",
@@ -254,6 +263,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[đang kết nối lại…]\x1b[0m",
     linkMismatch: (url) => `Văn bản của liên kết này không khớp với địa chỉ thật. Mở nó?\n\n${url}`,
     traceRecording: "\x1b[33m[Đang ghi vết nhập liệu — mọi thứ gõ trong tab này sẽ được lưu vào tệp. Đừng nhập mật khẩu. Dừng từ bảng lệnh.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Phiên này bắt đầu trước khi bạn đăng xuất nên không thể nối lại — đã mở phiên mới]\x1b[0m\r\n",
   },
   id: {
     sessionHandover: "\r\n\x1b[36m[sesi diserahkan — lanjutkan di jendela baru]\x1b[0m",
@@ -275,6 +285,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[menyambung ulang…]\x1b[0m",
     linkMismatch: (url) => `Teks tautan ini tidak cocok dengan tujuannya. Buka?\n\n${url}`,
     traceRecording: "\x1b[33m[Merekam jejak input — semua yang diketik di tab ini disimpan ke file. Jangan mengetik kata sandi. Hentikan dari palet perintah.]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[Sesi ini dimulai sebelum Anda keluar dari akun, jadi tidak bisa dilanjutkan — sesi baru dibuka]\x1b[0m\r\n",
   },
   hi: {
     sessionHandover: "\r\n\x1b[36m[सत्र सौंप दिया गया — नई विंडो में जारी रखें]\x1b[0m",
@@ -296,6 +307,7 @@ const STR: LangDict<{
     reconnecting: "\r\n\x1b[36m[पुनः जोड़ रहा है…]\x1b[0m",
     linkMismatch: (url) => `इस लिंक का टेक्स्ट उसके असली पते से मेल नहीं खाता। खोलें?\n\n${url}`,
     traceRecording: "\x1b[33m[इनपुट ट्रेस रिकॉर्ड हो रहा है — इस टैब में टाइप की गई हर चीज़ फ़ाइल में सहेजी जाती है। पासवर्ड न टाइप करें। कमांड पैलेट से रोकें।]\x1b[0m\r\n",
+    staleLogin: "\x1b[36m[यह सेशन लॉग आउट से पहले शुरू हुआ था, इसलिए जारी नहीं रखा जा सका — नया सेशन खोला गया]\x1b[0m\r\n",
   },
 };
 
@@ -381,6 +393,14 @@ type Commands = {
 // 있는 OSC 7 훅. 우리는 더 이상 런타임 주입하지 않고(프롬프트 잔상 유발), 수신 핸들러만 둔다.
 //   __wt7(){ printf '\033]7;file://%s\007' "$PWD"; }
 //   if [ -n "$ZSH_VERSION" ]; then precmd_functions+=(__wt7); else PROMPT_COMMAND="__wt7;$PROMPT_COMMAND"; fi
+
+// 로그아웃 전에 뜬 데몬을 정리하고 새로 띄웠는가 (#205). 복원 탭이 다시 붙지 못했을 때만 묻는다.
+function daemonReplacedStale(): Promise<boolean> {
+  return invoke<boolean>("daemon_replaced_stale").then(
+    (v) => v === true,
+    () => false,
+  );
+}
 
 function commandsFor(
   source: TerminalSource,
@@ -1906,6 +1926,11 @@ export function Terminal({
         // onSession보다 먼저 — App이 onSession에서 tmux attach를 보내므로(#90 복원),
         // attach가 최종 크기에서 일어나야 TUI가 옛 폭으로 그려지지 않는다.
         void queueResize(sessionId, term.cols, term.rows); // (#196) 순서대로
+        // (#205) 복원 탭이 옛 세션에 다시 붙지 못했고, 그 까닭이 로그아웃 전에 뜬 데몬을 정리한
+        // 것이면 한 줄 알린다. tmux로 다시 들어가면 tmux 화면이 이 줄을 덮는다.
+        if (restoreSessionId && sessionId !== restoreSessionId && (await daemonReplacedStale())) {
+          term.write(tRef.current.staleLogin);
+        }
         onSession?.(sessionId);
         // (#153) 데몬이 힌트로 준 세션을 그대로 돌려줬다 = 새로 스폰한 게 아니라 **살아있던
         // 세션에 재attach**된 것. 화면은 비워둔 상태이므로 데몬이 보관한 스크롤백을 재생한다.
