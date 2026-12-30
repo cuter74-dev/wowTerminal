@@ -7,6 +7,9 @@ Categories: **Added** (new features) · **Changed** (behavior changes) · **Fixe
 
 ## [Unreleased]
 
+### Fixed
+- AI panel: pressing Enter to commit a Korean (IME) composition no longer sends the message early and drops the last syllable (#206)
+
 ## [0.23.0] — 2026-12-11
 
 ### Added

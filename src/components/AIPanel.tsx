@@ -1271,7 +1271,8 @@ export function AIPanel({
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            // (#206) 한글 조합 중 Enter는 조합 확정이다 — 그 Enter로 보내면 마지막 음절이 빠진다.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
